@@ -1,5 +1,6 @@
 import re
-from ai_cognitive_core.schemas import PADVector, StimulusAppraisal
+from ai_cognitive_core import config
+from ai_cognitive_core.schemas import PADVector, StimulusAppraisal, UserState
 
 POSITIVE_CUES = {
     "terima kasih", "makasih", "bagus", "keren", "mantap", "sayang", "suka",
@@ -18,6 +19,30 @@ DRY_SHORT_REPLIES = {
     "trs", "trus", "lanjut", "k", "g", "gak", "gk", "tau", "entah",
 }
 PASSIVE_AGGRESSIVE_CUES = {"terserah", "yaudah", "ya sudah", "serah", "bodo", "bodo amat", "suka suka"}
+# v0.7.0: negativity bias — isyarat dingin/mengabaikan & menyindir yang
+# diperluas (di luar PASSIVE_AGGRESSIVE_CUES). Dipakai sebagai penalti
+# appraisal, bukan filter/blokir.
+COLD_CUES = {
+    "cuek", "diem", "nggak usah", "gak usah", "nggak peduli", "gak peduli",
+    "masa bodoh", "terserah kamu", "nggak mau tau", "gak mau tau",
+    "bukan urusan", "ngapain", "ngapain sih", "diam aja", "diem aja",
+}
+SARCASM_CUES = {
+    "cie", "ciee", "sok tau", "sok tahu", "sok pintar", "wah hebat",
+    "pintar banget", "jago banget", "hebat banget", "tentu saja",
+}
+
+
+def _count_cue_hits(text_lower: str, words: set, cues: set) -> int:
+    """Hitung isyarat: kata tunggal cocok token utuh, frasa cocok substring."""
+    hits = 0
+    for cue in cues:
+        if " " in cue:
+            if cue in text_lower:
+                hits += 1
+        elif cue in words:
+            hits += 1
+    return hits
 LAUGH_CUES = {"wkwk", "wkwkwk", "haha", "hahaha", "hehe", "hehehe", "hihi", "awokwok"}
 AFFECTION_EMOJIS = ("💗", "❤️", "💕", "💖", "🥰", "😍", "😘", "🥺", "✨", "😊", "🤗")
 UPSET_EMOJIS = ("😒", "🙄", "😠", "😡", "💔", "😑", "😐")
@@ -58,6 +83,9 @@ def fast_heuristic_appraisal(user_text: str, elapsed_seconds: float = 0.0) -> St
     pos_hits = len(words.intersection(POSITIVE_CUES))
     neg_hits = len(words.intersection(NEGATIVE_CUES))
     bnd_hits = len(words.intersection(BOUNDARY_CUES))
+    # v0.7.0: negativity bias — isyarat dingin/mengabaikan & menyindir.
+    cold_hits = _count_cue_hits(normalized_lower, words, COLD_CUES)
+    sarcasm_hits = _count_cue_hits(normalized_lower, words, SARCASM_CUES)
     laugh_hits = sum(1 for lc in LAUGH_CUES if lc in lower)
     aff_emoji_hits = sum(1 for em in AFFECTION_EMOJIS if em in stripped)
     upset_emoji_hits = sum(1 for em in UPSET_EMOJIS if em in stripped)
@@ -114,8 +142,19 @@ def fast_heuristic_appraisal(user_text: str, elapsed_seconds: float = 0.0) -> St
         + 0.10 * min(2, laugh_hits)
         - 0.35 * neg_hits
         - 0.20 * upset_emoji_hits
+        # v0.7.0: negativity bias — isyarat dingin/menyindir menekan
+        # goal_conduciveness & norm_compatibility.
+        - 0.12 * min(2, cold_hits)
+        - 0.10 * min(2, sarcasm_hits)
     )
-    norm_comp = 0.20 * pos_hits + 0.10 * min(2, aff_emoji_hits) - 0.35 * bnd_hits - 0.25 * neg_hits
+    norm_comp = (
+        0.20 * pos_hits
+        + 0.10 * min(2, aff_emoji_hits)
+        - 0.35 * bnd_hits
+        - 0.25 * neg_hits
+        - 0.08 * min(2, cold_hits)
+        - 0.10 * min(2, sarcasm_hits)
+    )
 
     threatened = []
     fulfilled = []
@@ -149,6 +188,10 @@ def fast_heuristic_appraisal(user_text: str, elapsed_seconds: float = 0.0) -> St
 
     if neg_hits > 0:
         threatened.extend(["safety", "expression"])
+    if cold_hits > 0:
+        threatened.extend(["safety", "expression"])
+    if sarcasm_hits > 0:
+        threatened.append("expression")
     if bnd_hits > 0:
         threatened.extend(["autonomy", "boundaries"])
     if pos_hits > 0 or aff_emoji_hits > 0 or elongated_hits > 0:
@@ -175,8 +218,16 @@ def fast_heuristic_appraisal(user_text: str, elapsed_seconds: float = 0.0) -> St
     )
 
 
-def appraisal_to_pad_delta(appraisal: StimulusAppraisal) -> PADVector:
+def appraisal_to_pad_delta(appraisal: StimulusAppraisal, friction_streak: int = 0) -> PADVector:
+    """v0.7.0: friction_streak = jumlah giliran negatif beruntun sebelum
+    giliran ini — penalti Pleasure negatif dikalikan
+    (1 + step * min(streak, cap)) supaya friksi beruntun terasa lebih berat.
+    """
     d_p = 0.50 * appraisal.goal_conduciveness + 0.25 * appraisal.norm_compatibility
+    if d_p < 0 and friction_streak > 0:
+        step = float(getattr(config, "FRICTION_PLEASURE_PENALTY_STEP", 0.15))
+        cap = int(getattr(config, "FRICTION_PLEASURE_PENALTY_MAX_STREAK", 4))
+        d_p *= 1.0 + step * min(int(friction_streak), cap)
     if appraisal.texting_style_detected == "dry_short":
         d_a = -0.18
     elif appraisal.texting_style_detected == "cold_passive_aggressive":
@@ -191,3 +242,70 @@ def appraisal_to_pad_delta(appraisal: StimulusAppraisal) -> PADVector:
         d_a = 0.40 * abs(appraisal.novelty) + 0.30 * abs(appraisal.goal_conduciveness)
     d_d = 0.45 * (appraisal.coping_potential - 0.5) - (0.25 if "autonomy" in appraisal.threatened_needs else 0.0)
     return PADVector(P=d_p, A=d_a, D=d_d).clamp()
+
+def update_user_state(
+    prev: UserState,
+    user_text: str,
+    appraisal: StimulusAppraisal,
+    local_hour: int | None = None,
+    elapsed_seconds: float = 0.0,
+) -> UserState:
+    """v0.7.0 (tahap 2): Theory of Mind — perbarui estimasi kondisi user.
+
+    Estimasi bergerak bertahap (smoothing USER_STATE_SMOOTHING per
+    giliran) dari pola teks, panjang pesan, kata kunci lelah/stres/kerja,
+    dan jam interaksi. Bukan pengukuran langsung — hanya perkiraan yang
+    ikut memengaruhi tone_instruction di engine.
+    """
+    from ai_cognitive_core.heart.layers.l1_neurochemical import detect_work_mode
+
+    stripped = (user_text or "").strip()
+    lower = stripped.lower()
+    words = set(lower.split())
+    tired = bool(words.intersection(set(getattr(config, "USER_STATE_TIRED_KEYWORDS", ()))))
+    is_late_night = local_hour is not None and (local_hour >= 23 or local_hour < 5)
+    is_work = detect_work_mode(user_text or "")
+
+    smooth = float(getattr(config, "USER_STATE_SMOOTHING", 0.20))
+
+    # Target relatif terhadap estimasi sebelumnya (bukan absolut) agar
+    # estimasi bergerak bertahap tiap giliran dan ambang tone (mis. stres
+    # 0.60) bisa tercapai setelah beberapa giliran yang konsisten.
+    target_energy = prev.energy
+    if tired:
+        target_energy -= 0.15
+    if is_late_night:
+        target_energy -= 0.05
+    if appraisal.goal_conduciveness > 0.30:
+        target_energy += 0.05
+    target_energy = max(0.0, min(1.0, target_energy))
+
+    target_stress = prev.stress
+    if tired:
+        target_stress += 0.20
+    if appraisal.texting_style_detected in {"dry_short", "cold_passive_aggressive"}:
+        target_stress += 0.10
+    if appraisal.goal_conduciveness > 0.30 or appraisal.fulfilled_needs:
+        target_stress -= 0.10
+    target_stress = max(0.0, min(1.0, target_stress))
+
+    if is_work:
+        focus_mode = "work"
+    elif is_late_night and (tired or len(stripped) <= 4):
+        focus_mode = "rest"
+    else:
+        focus_mode = "chat"
+
+    if appraisal.goal_conduciveness > 0.15:
+        mood_trend = "warming"
+    elif appraisal.goal_conduciveness < -0.15:
+        mood_trend = "cooling"
+    else:
+        mood_trend = "steady"
+
+    return UserState(
+        energy=round(prev.energy + smooth * (target_energy - prev.energy), 4),
+        stress=round(prev.stress + smooth * (target_stress - prev.stress), 4),
+        focus_mode=focus_mode,
+        mood_trend=mood_trend,
+    )

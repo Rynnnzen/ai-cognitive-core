@@ -25,16 +25,25 @@ def pull_push_update(
     delta_ctx: PADVector,
     inertia_pi1: float = 0.35,
     beta_0: float = 0.28,
+    baseline_pull_scale: float = 1.0,
 ) -> PADVector:
     """
     Persamaan Pull-Push Engine (PPE):
     PAD_{t+1} = CLAMP(PAD_t + alpha * Delta_ctx + (1 - alpha) * beta_0 * (PAD_0 - PAD_t))
     dengan alpha = 1 - inertia_pi1.
+
+    v0.7.0: emotional momentum — saat P < 0, kenaikan P diperlambat
+    (NEGATIVE_RECOVERY_MOMENTUM) supaya pemulihan bertahap, tidak langsung
+    melompat positif dalam 1 turn. baseline_pull_scale memperlambat tarikan
+    ke baseline (dipakai mode high saat ikatan sosial tinggi larut malam).
     """
     alpha = max(0.05, min(0.95, 1.0 - inertia_pi1))
-    p_next = pad_t.P + alpha * delta_ctx.P + (1.0 - alpha) * beta_0 * (pad_0.P - pad_t.P)
-    a_next = pad_t.A + alpha * delta_ctx.A + (1.0 - alpha) * beta_0 * (pad_0.A - pad_t.A)
-    d_next = pad_t.D + alpha * delta_ctx.D + (1.0 - alpha) * beta_0 * (pad_0.D - pad_t.D)
+    dp = delta_ctx.P
+    if pad_t.P < 0 and dp > 0:
+        dp *= float(getattr(config, "NEGATIVE_RECOVERY_MOMENTUM", 0.5))
+    p_next = pad_t.P + alpha * dp + (1.0 - alpha) * beta_0 * baseline_pull_scale * (pad_0.P - pad_t.P)
+    a_next = pad_t.A + alpha * delta_ctx.A + (1.0 - alpha) * beta_0 * baseline_pull_scale * (pad_0.A - pad_t.A)
+    d_next = pad_t.D + alpha * delta_ctx.D + (1.0 - alpha) * beta_0 * baseline_pull_scale * (pad_0.D - pad_t.D)
     return PADVector(P=p_next, A=a_next, D=d_next).clamp()
 
 
@@ -144,7 +153,9 @@ def apply_hedonic_elasticity(pad: PADVector, pad_baseline: PADVector, high_pleas
 def classify_emotional_nuance(pad: PADVector, intensity: str, dominant_affect: str, energy: float, circadian_phase: str) -> str:
     """v0.6.0: sub-emosi halus dari oktan + intensitas + afek dominan.
 
-    Drowsy didahulukan: energi < 0.32, atau late_night dengan A < -0.15.
+    Drowsy didahulukan: energi < 0.32, atau late_night dengan A < -0.15 —
+    v0.7.0: TIDAK berlaku saat mood sedang negatif (P < -0.15), supaya
+    nuansa negatif tidak tertimpa label Drowsy.
     Lalu per oktan (intensitas mild/moderate/intense; afek dominan PLAY/CARE
     menggeser sebagian label):
       Exuberant  — mild: Playful (CARE: Affectionate); moderate: Cheerful
@@ -161,7 +172,8 @@ def classify_emotional_nuance(pad: PADVector, intensity: str, dominant_affect: s
       Disdainful — mild: Guarded; moderate: Pouty; intense: Sulky
       Bored/Depressed — mild: Lonely; moderate/intense: Melancholic
     """
-    if energy < 0.32 or (circadian_phase == "late_night" and pad.A < -0.15):
+    _neg_p = float(getattr(config, "NEGATIVE_NUANCE_P_THRESHOLD", -0.15))
+    if pad.P >= _neg_p and (energy < 0.32 or (circadian_phase == "late_night" and pad.A < -0.15)):
         return "Drowsy"
     octant = pad.octant_label()
     if octant == "Exuberant":

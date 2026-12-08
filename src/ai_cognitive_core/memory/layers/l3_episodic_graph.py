@@ -68,6 +68,62 @@ def pad_congruence_bias(pad_now: PADVector, pad_enc: PADVector) -> float:
     return max(0.6, 1.3 - 0.25 * dist)
 
 
+def mood_congruence_bonus(
+    pad_now: PADVector, pad_enc: PADVector, arousal_weight: float = 0.5
+) -> float:
+    """v0.7.0 (tahap 2): bonus retrieval mood-congruent.
+
+    Episode yang vektor PAD-nya selaras dengan mood aktif saat ini
+    mendapat bobot bonus; somatic tag yang kuat (arousal_weight tinggi)
+    memperkuat bonusnya. Pengali 1.0 (tidak selaras) s.d.
+    1.0 + MOOD_CONGRUENT_BONUS_MAX (selaras penuh + tag kuat).
+    """
+    dist = math.sqrt(
+        (pad_now.P - pad_enc.P) ** 2
+        + (pad_now.A - pad_enc.A) ** 2
+        + (pad_now.D - pad_enc.D) ** 2
+    )
+    scale = float(getattr(config, "MOOD_CONGRUENT_DISTANCE_SCALE", 2.0))
+    closeness = max(0.0, 1.0 - dist / scale)
+    somatic = 0.5 + 0.5 * max(0.0, min(1.0, float(arousal_weight)))
+    bonus_max = float(getattr(config, "MOOD_CONGRUENT_BONUS_MAX", 0.35))
+    return 1.0 + bonus_max * closeness * somatic
+
+
+def somatic_trigger_delta(
+    triggers: list, pad_now: PADVector | None = None
+) -> dict:
+    """v0.7.0 (tahap 2): micro-delta neurokimia dari somatic topic trigger.
+
+    `triggers` = daftar dict dari MemoryManager.detect_somatic_triggers
+    (diurutkan berdasarkan arousal_weight). Pemicu terkuat dipakai:
+    memori positif -> dopamin/oksitosin naik, kortisol turun sedikit;
+    memori negatif -> kortisol & noradrenalin naik sedikit. Semua delta
+    kecil dan terukur (<= ~0.03), diskala oleh arousal_weight.
+    """
+    if not triggers:
+        return {}
+    top = triggers[0]
+    arousal = max(0.0, min(1.0, float(top.get("arousal_weight", 0.5))))
+    pad_enc = top.get("pad_at_encoding") or {}
+    valence = float(pad_enc.get("P", 0.0)) if isinstance(pad_enc, dict) else 0.0
+    if valence >= 0.0:
+        return {
+            "dopamine": round(float(getattr(config, "SOMATIC_TRIGGER_DOPAMINE", 0.03)) * arousal, 4),
+            "oxytocin": round(float(getattr(config, "SOMATIC_TRIGGER_OXYTOCIN", 0.02)) * arousal, 4),
+            "noradrenaline": round(float(getattr(config, "SOMATIC_TRIGGER_NORADRENALINE", 0.03)) * arousal, 4),
+            "cortisol": round(-float(getattr(config, "SOMATIC_TRIGGER_CORTISOL", 0.01)) * arousal, 4),
+            "trigger_node_id": top.get("node_id"),
+        }
+    return {
+        "dopamine": round(0.01 * arousal, 4),
+        "oxytocin": 0.0,
+        "noradrenaline": round(float(getattr(config, "SOMATIC_TRIGGER_NORADRENALINE", 0.03)) * arousal, 4),
+        "cortisol": round(float(getattr(config, "SOMATIC_TRIGGER_CORTISOL", 0.01)) * arousal, 4),
+        "trigger_node_id": top.get("node_id"),
+    }
+
+
 def run_bounded_ppr(
     conn: sqlite3.Connection,
     query_text: str,
@@ -173,9 +229,14 @@ def run_bounded_ppr(
     final_scores = []
     for i, nd in enumerate(nodes):
         bias = pad_congruence_bias(pad_now, nd.somatic_tag.pad_at_encoding)
+        # v0.7.0 (tahap 2): bonus mood-congruent — episode yang PAD-nya
+        # selaras dengan mood aktif + somatic tag kuat naik peringkat.
+        mood_bonus = mood_congruence_bonus(
+            pad_now, nd.somatic_tag.pad_at_encoding, nd.somatic_tag.arousal_weight
+        )
         recency = 1.0 + 0.08 * math.exp(-i / 25.0)
         base_rel = 0.35 * float(ppr[i]) + 0.40 * float(sims[i]) + 0.25 * float(overlaps[i])
-        score = bias * recency * float(domain_mult[i]) * base_rel
+        score = bias * mood_bonus * recency * float(domain_mult[i]) * base_rel
         final_scores.append((score, nd))
 
     final_scores.sort(key=lambda x: x[0], reverse=True)

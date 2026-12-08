@@ -421,8 +421,8 @@ class TestReminders(unittest.TestCase):
 class TestDreams(unittest.TestCase):
     def _episodes(self):
         return [
-            {"node_id": "ep_a", "summary": "User: jalan-jalan ke taman bunga sakura | AI: seru banget",
-             "importance_score": 0.8, "entities": ["sakura", "taman", "bunga"]},
+            {"node_id": "ep_a", "summary": "User: jalan-jalan ke taman bunga nemophila | AI: seru banget",
+             "importance_score": 0.8, "entities": ["nemophila", "taman", "bunga"]},
             {"node_id": "ep_b", "summary": "User: foto bareng di pantai | AI: cantik banget",
              "importance_score": 0.75, "entities": ["pantai", "foto"]},
             {"node_id": "ep_c", "summary": "User: aku sedih banget hari ini | AI: sini peluk",
@@ -463,7 +463,7 @@ class TestDreams(unittest.TestCase):
             mem = _fresh_memory(tmp)
             pad = PADVector(P=0.8, A=0.6, D=0.5)
             mem.encode_episode(
-                "User: jalan-jalan ke taman bunga sakura | AI (Exuberant): seru banget",
+                "User: jalan-jalan ke taman bunga nemophila | AI (Exuberant): seru banget",
                 pad)
             mem.encode_episode(
                 "User: foto bareng di pantai saat senja | AI (Exuberant): cantik banget",
@@ -499,14 +499,14 @@ class TestPhotoMemory(unittest.TestCase):
             self.assertFalse(v040_store.store_photo_moment(conn, caption="  ")["stored"])
             m1 = v040_store.store_photo_moment(
                 conn, caption="Agent dan user di taman bunga sakura, bunga bermekaran",
-                place="Taman Sakura Kota", event_tags=["sakura", "kencan"],
-                source_ref="taman-001", consent_status="granted")
+                place="Hitachi Seaside Park", event_tags=["nemophila", "kencan"],
+                source_ref="hitachi-001", consent_status="granted")
             self.assertTrue(m1["stored"])
             v040_store.store_photo_moment(
                 conn, caption="Foto di pantai saat senja", place="Pantai",
                 consent_status="unknown")
             # Relevan -> dirujuk; tidak relevan -> None.
-            ref = v040_store.select_photo_reference(conn, user_text="kangen taman sakura deh")
+            ref = v040_store.select_photo_reference(conn, user_text="kangen taman nemophila deh")
             self.assertIsNotNone(ref)
             self.assertEqual(ref["moment_id"], m1["moment_id"])
             self.assertIn("caption", ref["uncertainty_note"])
@@ -564,11 +564,14 @@ class TestTurnIdentity(unittest.TestCase):
             runner = CognitiveCycleRunner(heart, mem)
             heart.state.neuro.energy = 0.85
             e0 = heart.state.neuro.energy
-            r1 = runner.perceive_and_think("Halo sayang!", turn_id="rt-1")
+            # v0.7.0: pesan netral (bukan obrolan menyenangkan) supaya drain
+            # chat ringan teramati — pesan menyenangkan justru memulihkan
+            # energi (lihat test_v070). Inti tes ini: retry tidak drain 2x.
+            r1 = runner.perceive_and_think("Halo, lagi apa", turn_id="rt-1")
             e1 = heart.state.neuro.energy
             self.assertLess(e1, e0)
             self.assertFalse(r1["diagnostics"]["perceive_retry"])
-            r2 = runner.perceive_and_think("Halo sayang!", turn_id="rt-1")
+            r2 = runner.perceive_and_think("Halo, lagi apa", turn_id="rt-1")
             e2 = heart.state.neuro.energy
             self.assertEqual(e2, e1)  # retry: tidak ada drain kedua
             self.assertTrue(r2["diagnostics"]["perceive_retry"])
@@ -605,7 +608,7 @@ class TestMCPContractAndFlow(unittest.TestCase):
             propose_question={"text": "Kapan terakhir klaim PXIO?", "topic": "pxio", "priority": 0.8},
             create_reminder={"text": "Klaim PXIO", "due_at": due, "priority": 0.9},
             photo_moment={"caption": "Agent dan user di taman bunga",
-                          "place": "Taman Sakura", "event_tags": ["sakura"],
+                          "place": "Hitachi", "event_tags": ["nemophila"],
                           "consent_status": "granted"},
         ))
         self.assertEqual(c2["status"], "committed")

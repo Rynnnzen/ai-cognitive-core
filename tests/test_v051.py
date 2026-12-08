@@ -2,7 +2,7 @@
 
 SEMUA tes memakai fixture DB & temp HOME, TIDAK PERNAH menyentuh live state.
 Jalankan dari root repo:
-  HOME=/tmp/aya_v051_test PYTHONPATH=src python3 -m unittest discover -s tests -v
+  HOME=/tmp/agent_v051_test PYTHONPATH=src python3 -m unittest discover -s tests -v
 """
 
 import json
@@ -359,7 +359,7 @@ class TestV051AuditFixes(unittest.TestCase):
 
     # --- M14: versi ---------------------------------------------------------
     def test_version_bump(self):
-        self.assertEqual(__version__, "0.6.1")
+        self.assertEqual(__version__, "0.7.0")
 
 
 class TestV051MCPTools(unittest.TestCase):
@@ -383,7 +383,7 @@ class TestV051MCPTools(unittest.TestCase):
         self.assertFalse(ds["connected"])
         self.assertIsNotNone(ds["last_init_error"])
         self.assertIn("warning", ds)
-        self.assertEqual(st["v050"]["core_version"], "0.6.1")
+        self.assertEqual(st["v050"]["core_version"], "0.7.0")
 
     def test_p5_none_defaults_keep_calibration(self):
         ms = self.ms

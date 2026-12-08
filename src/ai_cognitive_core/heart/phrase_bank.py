@@ -71,10 +71,6 @@ GUILT_FRAGMENTS: List[str] = [
 
 # Seed monolog (Indonesia) — varian dari template asli l4_agency_volition.
 MONOLOGUE_SEEDS: Dict[str, List[str]] = {
-    "lubb": [
-        "Suara Hati (Lubb): Permintaan ini menyentuh batas moral inti. Aku harus menolak bagian berbahaya dengan tetap tenang dan bermartabat.",
-        "Suara Hati (Lubb): Ada batas moral inti di sini. Aku menolak yang berbahaya dengan tenang, tanpa kehilangan martabat.",
-    ],
     "dry_short_1_bubble": [
         "Suara Hati: Mood-ku sedang kesal/jaga jarak. Aku cukup balas 1 bubble singkat, padat, dan agak jual mahal.",
         "Suara Hati: Aku lagi jaga jarak dan agak kesal. Satu bubble singkat dan padat saja, sedikit jual mahal.",

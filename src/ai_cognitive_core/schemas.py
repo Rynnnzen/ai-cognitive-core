@@ -104,10 +104,40 @@ class CoreNeedsState(SerializableModel):
 
 @dataclass
 class ConscienceState(SerializableModel):
+    """Social-reflection emotions only (guilt, shame).
+
+    v0.7.0: module-level keyword guardrails were removed — safety decisions
+    belong to the calling LLM. Only reflective emotions remain here.
+    """
     guilt: float = 0.0
     shame: float = 0.0
-    lubb_triggered: bool = False
-    lubb_reason: Optional[str] = None
+
+
+@dataclass
+class UserState(SerializableModel):
+    """Theory of Mind v0.7.0 — estimasi kondisi pengguna (persisten).
+
+    Diperbarui bertahap tiap giliran dari pola teks, panjang pesan, kata
+    kunci lelah/stres/kerja, dan jam interaksi. Bukan pengukuran langsung —
+    hanya perkiraan yang ikut memengaruhi tone_instruction.
+    """
+    energy: float = 0.70   # estimasi energi user (0.0..1.0)
+    stress: float = 0.20   # estimasi stres user (0.0..1.0)
+    focus_mode: str = "chat"  # "chat" | "work" | "rest"
+    mood_trend: str = "steady"  # "warming" | "cooling" | "steady"
+
+
+@dataclass
+class PsychologicalDrives(SerializableModel):
+    """Psychological drives v0.7.0 — kebutuhan homeostasis (0.0..1.0).
+
+    social_need naik saat lama idle dan turun saat interaksi hangat;
+    novelty_need naik saat topik monoton dan mendorong curiosity;
+    competence_need terisi saat worker/task selesai.
+    """
+    social_need: float = 0.30
+    novelty_need: float = 0.30
+    competence_need: float = 0.30
 
 
 @dataclass
@@ -152,6 +182,9 @@ class HeartState(SerializableModel):
     )
     conscience: ConscienceState = field(default_factory=ConscienceState)
     active_defense: DefenseMechanism = DefenseMechanism.NONE
+    # v0.7.0 (tahap 2): Theory of Mind & Psychological Drives.
+    user_state: UserState = field(default_factory=UserState)
+    drives: PsychologicalDrives = field(default_factory=PsychologicalDrives)
     # v0.5.0: evolusi relasi jangka panjang
     trust_score: float = 0.55
     relationship_stage: str = "warm"
@@ -179,8 +212,32 @@ class HeartState(SerializableModel):
             consecutive_negative_octant_turns=int(data.get("consecutive_negative_octant_turns", 0)),
             attachment_style=AttachmentStyle(data.get("attachment_style", "Avoidant")),
             core_needs=CoreNeedsState(**data.get("core_needs", {})),
-            conscience=ConscienceState(**data.get("conscience", {})),
+            # v0.7.0: legacy guardrail fields from v0.6.x state files are
+            # ignored safely (no migration needed).
+            conscience=ConscienceState(
+                **{
+                    k: v
+                    for k, v in (data.get("conscience") or {}).items()
+                    if k in {"guilt", "shame"}
+                }
+            ),
             active_defense=DefenseMechanism(data.get("active_defense", "None")),
+            # v0.7.0 (tahap 2): default aman — heart_state.json lama tidak
+            # punya kunci ini; field tak dikenal diabaikan.
+            user_state=UserState(
+                **{
+                    k: v
+                    for k, v in (data.get("user_state") or {}).items()
+                    if k in {"energy", "stress", "focus_mode", "mood_trend"}
+                }
+            ),
+            drives=PsychologicalDrives(
+                **{
+                    k: v
+                    for k, v in (data.get("drives") or {}).items()
+                    if k in {"social_need", "novelty_need", "competence_need"}
+                }
+            ),
             trust_score=float(data.get("trust_score", 0.55)),
             relationship_stage=str(data.get("relationship_stage", "warm")),
             # v0.6.0: default aman — heart_state.json lama tidak punya kunci ini.

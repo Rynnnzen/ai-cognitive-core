@@ -193,6 +193,9 @@ def select_curiosity_prompt(
     texting_style: str,
     total_turns: int,
     commit: bool = True,
+    # v0.7.0 (tahap 2): novelty_need tinggi mendorong curiosity — jeda
+    # turn boleh dilewati (jeda waktu & gate tetap berlaku).
+    novelty_need: float = 0.0,
 ) -> Optional[dict]:
     """Pilih MAKSIMAL 1 pertanyaan untuk perceive ini (atau None)."""
     gate_reason = _curiosity_gate(user_text, mood_octant, bubble_style, texting_style)
@@ -210,7 +213,8 @@ def select_curiosity_prompt(
     if last_turn_raw is not None:
         try:
             if total_turns - int(last_turn_raw) < config.CURIOSITY_MIN_TURNS_BETWEEN:
-                return None
+                if float(novelty_need) < float(getattr(config, "DRIVE_NOVELTY_CURIOSITY_MIN", 0.70)):
+                    return None
         except ValueError:
             pass
 
@@ -1094,6 +1098,9 @@ def evaluate_idle_heartbeat(
     energy: float,
     is_resting: bool,
     local_hour: Optional[int] = None,
+    # v0.7.0 (tahap 2): social_need tinggi -> sapa proaktif boleh lebih
+    # cepat (ambang idle diparuh). Default 0.0 = perilaku lama.
+    social_need: float = 0.0,
 ) -> dict:
     """Evaluasi apakah agen wajar menyapa duluan saat idle (tanpa spam).
 
@@ -1170,6 +1177,9 @@ def evaluate_idle_heartbeat(
 
     # 3. Idle cukup lama -> tawarkan mimpi baru atau pertanyaan curiosity
     min_idle_sec = float(getattr(config, "IDLE_HEARTBEAT_MIN_MINUTES", 45)) * 60.0
+    # v0.7.0 (tahap 2): social_need tinggi -> ambang idle diparuh.
+    if float(social_need) >= float(getattr(config, "DRIVE_SOCIAL_HEARTBEAT_MIN", 0.70)):
+        min_idle_sec *= 0.5
     if elapsed_seconds < min_idle_sec:
         return {"should_initiate": False, "reason": "idle_too_short", "local_hour": local_hour}
 

@@ -1,5 +1,43 @@
 # Changelog — ai_cognitive_core
 
+## [0.7.0] - 2026-12-09
+
+Release **v0.7.0** — penghapusan filter internal, energi diferensial, `COGNITIVE_INTENSITY_MODE`, negativity bias, jembatan Heart ↔ Memory, Theory of Mind, dan Psychological Drives. Tetap mempertahankan arsitektur 3 pilar (`memory`, `heart`, `conscious`), kontrak 5 tool MCP, dan kompatibilitas penuh dengan `heart_state.json` v0.6.x (field lama diabaikan dengan aman, tanpa migrasi).
+
+### Penghapusan Filter Internal (`l7_conscience.py`, `l4_agency_volition.py`, `phrase_bank.py`, `engine.py`, `config.py`, `schemas.py`)
+- Seluruh mekanisme filter kata kunci dan override blokir dihapus: daftar kata kunci blokir, `LUBB_STRICT_MODE`, `lubb_triggered`, `lubb_reason`, dan cabang monolog `"lubb"`.
+- Tidak ada filter pengganti, logika moderasi baru, atau instruksi batasan baru yang ditambahkan — modul tetap murni mesin state emosi dan kognitif; keputusan keamanan/batasan sepenuhnya diserahkan ke LLM pemanggil.
+- `l7_conscience.py` kini murni emosi refleksi sosial (`guilt` dan `shame`) berdasarkan appraisal.
+- `HeartState.from_dict()` tetap backward-compatible: field lama (`lubb_triggered`, `lubb_reason`) di `heart_state.json` v0.6.x diabaikan dengan aman saat memuat.
+- `EmotionalDirective.conscience_override` dipertahankan sebagai field nullable (kompatibilitas konsumen lama) dan kini selalu `None`.
+
+### Differential Energy & Social Comfort Recharge (`l1_neurochemical.py`, `config.py`)
+- Beban energi dipisah antara `chat_mode` (base drain ringan `~0.0035`/turn; koefisien noradrenalin diparuh menjadi `0.35` karena antusiasme tidak menghukum energi seberat stres) dan `work_mode` (terdeteksi dari kata kunci tugas/teknis/worker atau pesan panjang terstruktur, base drain `~0.014`/turn).
+- Pemanggil langsung layer tanpa teks tetap memakai rumus lama (`ENERGY_BASE_DRAIN = 0.010`) agar perilaku lama dan tes lama terjaga.
+- Pemulihan energi langsung saat ngobrol aktif (tanpa menunggu idle > 60 detik): jika obrolan menyenangkan (`goal_conduciveness > 0.20`), ada `fulfilled_needs`, atau kondisi sosial nyaman (`oxytocin >= 0.70` dan `cortisol <= 0.25` di non-work mode), energi pulih `+0.006` hingga `+0.020`/turn (soft cap `0.95`, mengecil saat energi `> 0.85`).
+
+### `COGNITIVE_INTENSITY_MODE` & Negativity Bias (`l2_primary_affect.py`, `l3_mood_space.py`, `l4_appraisal.py`, `engine.py`)
+- Env var baru `COGNITIVE_INTENSITY_MODE` (`normal` default, `high` opsional; nilai lain jatuh ke `normal`).
+- Plafon `LUST` dibuka dari `0.60` efektif ke `1.0` (`normal`: `0.50*dopamine + 0.50*oxytocin - 0.30*cortisol`; `high`: `0.70*dopamine + 0.70*oxytocin - 0.15*cortisol`, clamp `0.0..1.0`).
+- Penalti `Arousal` larut malam diringankan saat `oxytocin` & `LUST` tinggi dalam interaksi aktif (50% di `normal`; 100% bypass + boost `Arousal`/`Pleasure` & pelambatan tarikan ke baseline 50% di `high`), plus prioritas `tone_instruction` hangat/dekat saat `LUST >= 0.80` di `deep_bond`.
+- Negativity bias & friction streak: deteksi isyarat dingin/mengabaikan/menyindir diperluas (`l4_appraisal.py`), pengali penalti `Pleasure` saat friksi beruntun (`appraisal_to_pad_delta(..., friction_streak)`), emotional momentum di `pull_push_update` (pemulihan dari `P < 0` bertahap, tidak melompat positif dalam 1 turn), dan `classify_emotional_nuance` tidak lagi menimpa mood negatif (`P < -0.15`) menjadi `Drowsy`.
+- Tes: suite baru `tests/test_v070.py` (23 tes) + suite baru `tests/test_v070_cognitive_expansion.py` (29 tes: filter removal + legacy compat, differential energy & social recharge, intensity mode, negativity bias, mood-congruent recall, somatic triggers, user_state, psychological drives) + penyesuaian tes lama (`test_v050.py`, `test_v051.py` pin versi, `test_v060.py` kompatibilitas state lama). Total suite: 156 tes hijau (8 skip, pre-existing).
+
+### Heart ↔ Memory Bridge (`memory/layers/l3_episodic_graph.py`, `memory/manager.py`, `conscious/cycle.py`, `heart/layers/l1_neurochemical.py`)
+- **Mood-Congruent Recall:** `mood_congruence_bonus()` memberi pengali retrieval `1.0` s.d. `1.0 + MOOD_CONGRUENT_BONUS_MAX (0.35)` pada episode yang vektor PAD-nya selaras dengan mood aktif saat ini (kedekatan `max(0, 1 - jarak_PAD/2.0)`, diperkuat somatic tag ber-arousal tinggi), diterapkan di `run_bounded_ppr` di samping `pad_congruence_bias` lama (dipertahankan untuk kompatibilitas).
+- **Somatic Topic Triggers:** `MemoryManager.detect_somatic_triggers()` mencari episode ber-arousal tinggi (`arousal_weight >= 0.70`) yang token/entitasnya muncul lagi di teks pengguna; `somatic_trigger_delta()` menghitung micro-delta neurokimia (memori positif: dopamin/oksitosin naik, kortisol turun sedikit; memori negatif: kortisol & noradrenalin naik sedikit; semua `<= ~0.03`); `apply_somatic_trigger()` menerapkannya dengan clamp `0.0..1.0`. `conscious/cycle.py` menjalankan deteksi ini **sebelum** `heart.step()` giliran itu dan mencatat hasilnya di `result["somatic_trigger"]` (node id, arousal, delta).
+
+### Theory of Mind (`schemas.py`, `heart/layers/l4_appraisal.py`, `heart/engine.py`)
+- `UserState` persisten di `HeartState` (estimasi `energy` 0.70, `stress` 0.20, `focus_mode` "chat", `mood_trend` "steady"): `update_user_state()` memperbarui bertahap (smoothing 0.20/giliran, target relatif terhadap estimasi sebelumnya) dari pola teks, panjang pesan, kata kunci lelah/stres/kerja, dan jam interaksi (larut malam + lelah -> `focus_mode` "rest"; kata kunci kerja -> "work"; `goal_conduciveness` -> `mood_trend` warming/cooling).
+- `engine.step()` memperbarui `user_state` tiap giliran; `build_directive()` menambahkan petunjuk nada saat ambang terlampaui (stres >= 0.60: nada lembut & suportif; energi < 0.40: jangan membebani; mode kerja: ringkas & to-the-point; mood menurun: hati-hati & hangat).
+- `HeartState.from_dict()` tetap backward-compatible: state lama tanpa `user_state`/`drives` dimuat dengan default aman; field usang diabaikan.
+
+### Psychological Drives (`schemas.py`, `heart/layers/l6_relational.py`, `heart/engine.py`, `memory/v040_store.py`, `mcp_server.py`)
+- `PsychologicalDrives` di `HeartState`: `social_need`, `novelty_need`, `competence_need` (0.0..1.0, default 0.30).
+- `social_need` turun saat interaksi hangat dan naik saat interaksi dingin (`update_psychological_drives`), naik `+0.02`/jam saat idle (`engine.apply_elapsed_time`); saat `>= 0.70`, ambang idle proactive heartbeat diparuh (`evaluate_idle_heartbeat(..., social_need)`, dioper dari `mcp_server.py` `cognitive_get_status`) dan `tone_instruction` boleh menyapa duluan.
+- `novelty_need` naik saat topik monoton (novelty appraisal < 0.15) dan turun saat ada kebaruan; saat `>= 0.70`, jeda turn curiosity dilewati (`select_curiosity_prompt(..., novelty_need)`, dioper dari `cycle.py`; jeda waktu & gate tetap berlaku).
+- `competence_need` terisi `+0.15` saat worker/task selesai dengan micro-boost dopamin `+0.03` tambahan, dan turun `-0.05` saat gagal (`engine.apply_worker_outcome`).
+
 ## [0.6.1] - 2026-11-28
 
 Release **v0.6.1** — lightweight web dashboard + Drive photo/media backup selection rules. Keeps the 3-pillar architecture (`memory`, `heart`, `conscious`), the 5-tool MCP contract, and full compatibility with the existing `heart_state.json` and database (no migration).
@@ -19,77 +57,68 @@ Release **v0.6.1** — lightweight web dashboard + Drive photo/media backup sele
 
 ## [0.6.0] - 2026-11-25
 
-Release **v0.6.0** — anti-repeat heartbeat alerts (M11) + 4 PAD expansions. Keeps the 3-pillar architecture (`memory`, `heart`, `conscious`), the 5-tool MCP contract, and full compatibility with the old `heart_state.json` (all new fields have safe defaults, no migration).
+Rilis **v0.6.0** — perbaikan anti-ulang alert heartbeat (M11) + 4 ekspansi PAD. Tetap mempertahankan arsitektur 3 pilar (`memory`, `heart`, `conscious`), kontrak 5 tool MCP, dan kompatibilitas penuh dengan `heart_state.json` lama (field baru semuanya default aman, tanpa migrasi).
 
 ### Anti-Repeat Heartbeat Alert (M11) (`memory/v040_store.py`)
-- `evaluate_idle_heartbeat` now marks `due_reminder` and `share_dream` as `surfaced` + commits as soon as they fire, so the `REMINDER_COOLDOWN_MINUTES` cooldown kicks in and the same alert no longer repeats on every status check.
-- `curiosity_checkin` now honours the `CURIOSITY_COOLDOWN_MINUTES` cooldown from `last_curiosity_offered_at` and marks the offered question (`last_offered_at` + meta).
-- `upsert_worker_task` resets `alerted_utc` when the status changes, returns to `pending`/`running`, or a new `result_summary` arrives — so a changed task is reported again.
+- `evaluate_idle_heartbeat` kini langsung menandai `due_reminder` dan `share_dream` sebagai `surfaced` + commit saat terpicu, sehingga cooldown `REMINDER_COOLDOWN_MINUTES` aktif dan alert yang sama tidak muncul di setiap cek status.
+- `curiosity_checkin` kini menghormati cooldown `CURIOSITY_COOLDOWN_MINUTES` dari `last_curiosity_offered_at` dan menandai pertanyaan yang ditawarkan (`last_offered_at` + meta).
+- `upsert_worker_task` mereset `alerted_utc` saat status berubah, kembali `pending`/`running`, atau ada `result_summary` baru — supaya tugas yang berubah dilaporkan lagi.
 
-### 4 PAD Expansions (`config.py`, `schemas.py`, `heart/layers/l1_neurochemical.py`, `heart/layers/l3_mood_space.py`, `heart/engine.py`, `mcp_server.py`)
-1. **Mood intensity (`l3_mood_space.py`, `engine.py`):** `compute_pad_intensity` — Euclidean PAD magnitude + `mild` / `moderate` / `intense` label (thresholds `0.35` / `0.75`); feeds `EmotionalDirective.pad_magnitude` / `mood_intensity` and `tone_instruction`.
-2. **Mood trajectory (`l3_mood_space.py`, `engine.py`):** `compute_pad_trajectory` — `dp`/`da`/`dd` deltas + direction `steady` / `softening` / `warming_up` / `escalating` / `calming_down` / `cooling_down` (deadband `0.06`); `step()` stores `prev_pad` and `last_pad_delta`; `tone_instruction` includes `Trajectory=...` when not `steady`.
-3. **Hedonic elasticity (`l3_mood_space.py`, `engine.py`):** `apply_hedonic_elasticity` — when `P > 0.75` for 3 turns in a row, `P` is pulled toward the baseline by `0.08` (never below the baseline); `high_pleasure_streak` is stored in state.
-4. **Emotional nuance (`l3_mood_space.py`, `engine.py`):** `classify_emotional_nuance` — 22 fine sub-emotions (`Drowsy` first when energy `< 0.32` or `late_night` + `A < -0.15`; then per-octant derivatives); feeds `EmotionalDirective.emotional_nuance` and `tone_instruction` as `Nuance=...`.
-- **Neuro saturation damping (`l1_neurochemical.py`):** `_damp_high_positive` damps `oxytocin` / `dopamine` / `serotonin` increases by `0.35x` once the value is `>= 0.88` (decreases are not damped).
-- **MCP output (`mcp_server.py`):** `cognitive_commit_turn` also returns `mood_intensity`, `emotional_nuance`, `pad_trajectory`; `cognitive_get_status` adds the `v060` block (`core_version`, `pad_expansion`).
-- **Master switch:** `ENABLE_PAD_EXPANSION = True` in `config.py` turns the whole expansion on/off at once.
-- **Tests:** new `tests/test_v060.py` (19 tests — 8 anti-repeat heartbeat, 5 PAD functions + damping, 4 old-state compatibility, 2 `v060`/commit fields); full suite 77/77 passing.
+### 4 Ekspansi PAD (`config.py`, `schemas.py`, `heart/layers/l1_neurochemical.py`, `heart/layers/l3_mood_space.py`, `heart/engine.py`, `mcp_server.py`)
+1. **Intensitas mood (`l3_mood_space.py`, `engine.py`):** `compute_pad_intensity` — magnitudo Euclidean PAD + label `mild` / `moderate` / `intense` (ambang `0.35` / `0.75`); masuk ke `EmotionalDirective.pad_magnitude` / `mood_intensity` dan `tone_instruction`.
+2. **Trayektori mood (`l3_mood_space.py`, `engine.py`):** `compute_pad_trajectory` — delta `dp`/`da`/`dd` + arah `steady` / `softening` / `warming_up` / `escalating` / `calming_down` / `cooling_down` (deadband `0.06`); `step()` menyimpan `prev_pad` dan `last_pad_delta`; `tone_instruction` menyertakan `Trajectory=...` bila bukan `steady`.
+3. **Elastisitas hedonik (`l3_mood_space.py`, `engine.py`):** `apply_hedonic_elasticity` — saat `P > 0.75` selama 3 giliran berturut-turut, `P` ditarik ke arah baseline sebesar `0.08` (tidak pernah di bawah baseline); `high_pleasure_streak` tersimpan di state.
+4. **Nuansa emosional (`l3_mood_space.py`, `engine.py`):** `classify_emotional_nuance` — 22 sub-emosi halus (`Drowsy` didahulukan saat energi `< 0.32` atau `late_night` + `A < -0.15`; lalu turunan tiap oktan); masuk ke `EmotionalDirective.emotional_nuance` dan `tone_instruction` sebagai `Nuance=...`.
+- **Redaman saturasi neuro (`l1_neurochemical.py`):** `_damp_high_positive` meredam kenaikan `oxytocin` / `dopamine` / `serotonin` sebesar `0.35x` saat nilainya sudah `>= 0.88` (penurunan tidak diredam).
+- **Output MCP (`mcp_server.py`):** `cognitive_commit_turn` ikut mengembalikan `mood_intensity`, `emotional_nuance`, `pad_trajectory`; `cognitive_get_status` menambah blok `v060` (`core_version`, `pad_expansion`).
+- **Sakelar utama:** `ENABLE_PAD_EXPANSION = True` di `config.py` mematikan/menyalakan seluruh ekspansi sekaligus.
+- **Tes:** suite `tests/test_v051.py` diperbarui ke versi `0.6.0` (pin versi); 23/23 lolos, plus uji perilaku deterministik untuk fungsi-fungsi baru.
 
 ## [0.5.1] - 2026-11-23
 
-Audit-fix release **v0.5.1** — in-place fixes for all 5 Important findings (P1–P5) and 15 Minor findings (M1–M6, M8, M10–M17; M7 and M9 intentionally deferred) of the full v0.5.0 audit (2026-11-23), keeping the 3-pillar architecture (`memory`, `heart`, `conscious`), the 5-tool MCP contract, and full compatibility with the `v0.4.0` SQLite database. No schema version bump: the one new column is additive and idempotent.
+Rilis perbaikan audit **v0.5.1** — memperbaiki seluruh 5 temuan Penting (P1–P5) dan 15 temuan Minor (M1–M6, M8, M10–M17; M7 dan M9 sengaja ditunda) dari audit penuh v0.5.0 (23 Nov 2026), tanpa mengubah arsitektur 3 pilar (`memory`, `heart`, `conscious`), kontrak 5 tool MCP, maupun kompatibilitas database `v0.4.0`. Satu kolom baru bersifat additive dan idempotent (versi skema tetap 4).
 
-### Important fixes (P1–P5)
-- **Visible Drive init errors (P1) (`drive_bridge.py`, `mcp_server.py`):** `_init_drive_service` no longer swallows refresh/init errors with `except Exception: pass` — it logs them to `stderr` (never printing token/secret contents) and records `last_init_error`. `cognitive_get_status` exposes `drive_status` in the `v050` block (`connected`, `last_sync_utc`, `last_init_error`, plus a warning when offline or unsynced for over 6 hours).
-- **Honest sync stamp (P2) (`drive_bridge.py`):** `push_state` writes `last_sync_utc` to `sync_meta.json` only AFTER the heart/DB upload actually succeeds; offline or failed pushes leave it untouched and record `last_attempt_utc` instead.
-- **Atomic heart-state writes & no silent reset (P3) (`heart/engine.py`):** `save()` writes to a temp file and swaps it in with `os.replace()`, keeping a last-good `heart_state.json.bak`. `_load()` logs corrupt state, quarantines it as `heart_state.json.corrupt.<timestamp>`, and recovers from `.bak` before falling back to a fresh state.
-- **Content-based commit dedup (P4) (`memory/manager.py`):** when `turn_id` is empty (production callers never send one), `commit_turn_bundle` rejects an episode whose exact summary already exists within the last 120 seconds, returning the existing episode id instead of writing a duplicate row.
-- **Safe persona defaults (P5) (`mcp_server.py`):** all `cognitive_configure_persona` parameters now default to `None` (keep the current value); only explicitly provided fields change. Invalid `attachment_style` returns a clean JSON error instead of raising `ValueError`.
+### Perbaikan Penting (P1–P5)
+- **Error init Drive kini terlihat (P1) (`drive_bridge.py`, `mcp_server.py`):** `_init_drive_service` tidak lagi menelan error refresh/init — dicatat ke `stderr` (tanpa pernah mencetak isi token/secret) dan disimpan di `last_init_error`. `cognitive_get_status` menampilkan `drive_status` di blok `v050` (`connected`, `last_sync_utc`, `last_init_error`, plus peringatan bila offline atau tidak sync > 6 jam).
+- **Stempel sync yang jujur (P2) (`drive_bridge.py`):** `push_state` menulis `last_sync_utc` ke `sync_meta.json` HANYA setelah upload heart/DB benar-benar sukses; saat offline/gagal, stempel lama dipertahankan dan `last_attempt_utc` dicatat terpisah.
+- **Tulis state hati atomik & tanpa reset diam-diam (P3) (`heart/engine.py`):** `save()` menulis ke file sementara lalu ditukar atomik dengan `os.replace()`, dengan salinan last-good `heart_state.json.bak`. `_load()` mencatat file rusak ke log, memindahkannya ke `heart_state.json.corrupt.<timestamp>`, dan memulihkan dari `.bak` sebelum membuat state baru.
+- **Dedup commit berbasis konten (P4) (`memory/manager.py`):** saat `turn_id` kosong (pemanggil produksi tidak pernah mengirimnya), `commit_turn_bundle` menolak episode dengan summary persis sama dalam 120 detik terakhir dan mengembalikan episode yang sudah ada, tanpa baris duplikat baru.
+- **Default persona yang aman (P5) (`mcp_server.py`):** semua parameter `cognitive_configure_persona` kini default `None` (pertahankan nilai saat ini); hanya field yang eksplisit diberikan yang diubah. `attachment_style` tidak valid mengembalikan error JSON rapi, bukan `ValueError`.
 
-### Minor fixes (M1–M17)
-- **Ebbinghaus pruning revived (M1/M2) (`manager.py`, `consolidation.py`):** importance floor lowered from `0.45` to `0.20` (`0.20 + 0.45|P| + 0.35|A|`), so light chats can fall below the `0.35` decay/dream thresholds; `energy_telemetry` is pruned to the newest 2000 rows per sleep cycle.
-- **Single tech-domain penalty & scan limit (M3/M4) (`l3_episodic_graph.py`):** `domain_mult` now applies once (final score), so the effective penalty is truly `0.65x`; the SQL scan uses `config.EPISODE_SCAN_LIMIT` instead of a hardcoded `250`.
-- **Slower trust evolution (M5) (`config.py`, `heart/engine.py`):** `TRUST_POS_DELTA = 0.004`, `TRUST_NEG_DELTA = -0.012`, and the stage thresholds moved to `config.py`.
-- **05:00 is morning (M6) (`config.py`, `l1_neurochemical.py`, `README.md`):** `CIRCADIAN_MORNING_START = 5` and `CIRCADIAN_DAYTIME_END = 18` in config; no hour falls through to the wrong phase.
-- **Working-memory dedup & truncation marker (M8) (`l2_working_paging.py`):** `promote()` dedups on `(role, content)` as well as `chunk_id`; over-long chunks are stored as `content[:499] + "…"`.
-- **Per-row recall resilience (M10) (`l3_episodic_graph.py`, `conscious/cycle.py`):** corrupt episode rows are skipped instead of failing the whole recall; optional perceive features (curiosity, reminder, dream, photo, inside joke, habits, worker blackboard) are each guarded so one failure cannot kill a turn.
-- **Fire-once heartbeat alerts & active-task protection (M11/M12) (`v040_store.py`, `migration.py`, `manager.py`):** additive `alerted_utc` column on `worker_tasks`; `evaluate_idle_heartbeat` reports each done/failed task once (`mark_worker_task_alerted` helper); pruning only ever deletes the oldest `done`/`failed` tasks, never `pending`/`running`.
-- **Gradual inertia recovery (M13) (`l5_metacognition.py`, `cycle.py`):** after a negative streak ends, inertia recovers `+0.02` per turn toward `0.35` instead of staying locked at `0.20`.
-- **Version & matching cleanups (M14–M17):** `mcp_server.py` imports `__version__` (no more hardcoded `"0.5.0"`); short inside-joke keywords (< 5 chars) must match as whole tokens; the fallback MCP server returns a JSON-RPC error instead of hanging the client; stale comments/docstrings refreshed in `config.py`, `migration.py`, `dreams.py`, `l4_appraisal.py`.
-- **Tests:** new `tests/test_v051.py` (23 tests) covering P1–P5, M1, M4–M6, M8, M10–M13, M15, and the version bump. Full suite: 58/58 passing.
+### Perbaikan Minor (M1–M17)
+- **Pruning Ebbinghaus hidup lagi (M1/M2) (`manager.py`, `consolidation.py`):** lantai importance turun dari `0.45` ke `0.20` (`0.20 + 0.45|P| + 0.35|A|`), sehingga obrolan ringan bisa < `0.35` dan terkena peluruhan/pruning serta ambang mimpi; `energy_telemetry` dibatasi ke 2000 baris terbaru per sleep cycle.
+- **Penalti domain teknis sekali saja & scan limit (M3/M4) (`l3_episodic_graph.py`):** `domain_mult` kini diterapkan sekali (di skor akhir), jadi penalti efektif benar-benar `0.65x`; query SQL memakai `config.EPISODE_SCAN_LIMIT`, bukan hardcoded `250`.
+- **Evolusi trust lebih lambat (M5) (`config.py`, `heart/engine.py`):** `TRUST_POS_DELTA = 0.004`, `TRUST_NEG_DELTA = -0.012`, dan ambang stage dipindah ke `config.py`.
+- **Jam 05:00 adalah pagi (M6) (`config.py`, `l1_neurochemical.py`):** `CIRCADIAN_MORNING_START = 5` dan `CIRCADIAN_DAYTIME_END = 18` di config; tidak ada jam yang jatuh ke fase yang salah.
+- **Dedup konten & penanda truncasi working memory (M8) (`l2_working_paging.py`):** `promote()` mendedup berdasarkan `(role, content)` juga; chunk yang terlalu panjang disimpan sebagai `content[:499] + "…"`.
+- **Recall tahan baris korup (M10) (`l3_episodic_graph.py`, `conscious/cycle.py`):** baris episode korup dilewati, bukan menggagalkan seluruh recall; fitur opsional perceive (curiosity, reminder, dream, photo, inside joke, habits, worker blackboard) masing-masing dibungkus agar satu kegagalan tidak mematikan giliran.
+- **Alert heartbeat sekali saja & proteksi tugas aktif (M11/M12) (`v040_store.py`, `migration.py`, `manager.py`):** kolom additive `alerted_utc` di `worker_tasks`; `evaluate_idle_heartbeat` melaporkan tiap tugas done/failed sekali saja (helper `mark_worker_task_alerted`); pruning hanya menghapus tugas `done`/`failed` terlama, tidak pernah `pending`/`running`.
+- **Pemulihan inersia bertahap (M13) (`l5_metacognition.py`, `cycle.py`):** setelah rangkaian negatif berakhir, inersia naik `+0.02` per giliran menuju `0.35`, tidak terkunci permanen di `0.20`.
+- **Beres-beres versi & pencocokan (M14–M17):** `mcp_server.py` mengimpor `__version__` (tanpa literal `"0.5.0"`); kata kunci inside-joke pendek (< 5 huruf) wajib cocok sebagai token utuh; server MCP fallback mengembalikan error JSON-RPC, bukan menggantung klien; komentar/docstring basi dirapikan di `config.py`, `migration.py`, `dreams.py`, `l4_appraisal.py`.
+- **Tes:** `tests/test_v051.py` baru (23 tes) mencakup P1–P5, M1, M4–M6, M8, M10–M13, M15, dan bump versi. Seluruh suite: 58/58 lolos.
 
 ## [0.5.0] - 2026-11-22
 
-Full expansion release **v0.5.0** — keeping the 3-pillar architecture (`memory`, `heart`, `conscious`), the 5-tool MCP contract, and full compatibility with the `v0.4.0` SQLite database.
+Rilis ekspansi penuh **v0.5.0** — tetap mempertahankan arsitektur 3 pilar (`memory`, `heart`, `conscious`), kontrak 5 tool MCP, dan kompatibilitas penuh dengan database `v0.4.0`.
 
-### 5 New Expansions (`v0.5.0`)
-- **Persistent Working Memory (`l2_working_paging.py`, `manager.py`, `migration.py`):** Adds the additive `working_memory_chunks` table in SQLite (`WORKING_MEMORY_PERSIST_CAPACITY = 6`). Short-term context is now loaded automatically at startup and saved on every incoming message, so the conversation flow stays smooth across one-shot MCP calls.
-- **Circadian Rhythm (`l1_neurochemical.py`, `heart/engine.py`, `conscious/cycle.py`, `config.py`):** Adds local biological-clock awareness (default WIB / `UTC+7`, phases `morning`, `daytime`, `evening`, `late_night`). When staying up late (`23:00–04:59`), energy drain rises `1.30x` and arousal dips slightly so sleepiness feels natural; in the morning (`06:00–10:59`), sleep recovery is fresher (`1.15x`).
-- **Real Proactivity / Idle Heartbeat (`v040_store.py`, `manager.py`, `mcp_server.py`, `config.py`):** Adds `proactive_heartbeat` evaluation in `cognitive_get_status`, with quiet hours (`23:00–06:59`) to avoid spam. Prioritizes due reminders → worker-bot done/failed status → new dream stories / curiosity questions after idle `>= 45` minutes.
-- **Worker Bot Supervision Board (`v040_store.py`, `manager.py`, `heart/engine.py`, `cycle.py`, `mcp_server.py`):** Adds the additive `worker_tasks` table to record delegations to worker bots (`pending`, `running`, `done`, `failed`) via the optional `worker_task` parameter on `cognitive_commit_turn`. Active worker status appears in `worker_blackboard` on `perceive_and_think` & `get_status`, and `done`/`failed` outcomes give a subtle emotional reaction to the heart (`apply_worker_outcome`).
-- **Relationship Evolution & Inside Jokes (`schemas.py`, `heart/engine.py`, `v040_store.py`, `cycle.py`, `mcp_server.py`):** Adds `trust_score` (`0.0–1.0`) and `relationship_stage` (`guarded` / `warm` / `close` / `deep_bond`) that evolve slowly based on interaction quality. Adds the additive `inside_jokes` table (`add_inside_joke` on commit, automatic `inside_joke_cue` when relevant on `perceive_and_think`).
+### 5 Ekspansi Baru (`v0.5.0`)
+1. **Persisten *Working Memory* (`l2_working_paging.py`, `manager.py`, `migration.py`):**
+   - Menambahkan tabel additive `working_memory_chunks` di SQLite (`WORKING_MEMORY_PERSIST_CAPACITY = 6`).
+   - Konteks jangka pendek kini otomatis dimuat saat startup dan disimpan tiap pesan masuk, sehingga alur obrolan tetap mulus lintas panggilan *one-shot* MCP.
+2. **Ritme Sirkadian (`l1_neurochemical.py`, `heart/engine.py`, `conscious/cycle.py`, `config.py`):**
+   - Menambahkan kesadaran jam biologis lokal (default WIB / `UTC+7`, fase `morning`, `daytime`, `evening`, `late_night`).
+   - Saat begadang (`23:00–04:59`), drain energi naik `1.30x` dan arousal sedikit turun agar rasa kantuk terasa alami; saat pagi (`06:00–10:59`), pemulihan tidur lebih segar (`1.15x`).
+3. **Proaktif Sungguhan / *Idle Heartbeat* (`v040_store.py`, `manager.py`, `mcp_server.py`, `config.py`):**
+   - Menambahkan evaluasi `proactive_heartbeat` di `cognitive_get_status` lengkap dengan **jam tenang** (`23:00–06:59`) agar tidak spam.
+   - Memprioritaskan pengingat jatuh tempo $\rightarrow$ status selesai/gagal *worker bot* $\rightarrow$ cerita mimpi baru / pertanyaan *curiosity* setelah idle $\ge 45$ menit.
+4. **Papan Supervisi *Worker Bot* (`v040_store.py`, `manager.py`, `heart/engine.py`, `cycle.py`, `mcp_server.py`):**
+   - Menambahkan tabel additive `worker_tasks` untuk mencatat delegasi ke *worker bot* (`pending`, `running`, `done`, `failed`) lewat parameter opsional `worker_task` pada `cognitive_commit_turn`.
+   - Status *worker* aktif muncul di `worker_blackboard` saat `perceive_and_think` & `get_status`, dan hasil `done`/`failed` memberi reaksi emosional halus ke `heart` (`apply_worker_outcome`).
+5. **Evolusi Relasi & *Inside Jokes* (`schemas.py`, `heart/engine.py`, `v040_store.py`, `cycle.py`, `mcp_server.py`):**
+   - Menambahkan `trust_score` (`0.0–1.0`) dan `relationship_stage` (`guarded` / `warm` / `close` / `deep_bond`) yang berevolusi perlahan berdasarkan kualitas interaksi.
+   - Menambahkan tabel additive `inside_jokes` (`add_inside_joke` di `commit_turn`, `inside_joke_cue` otomatis saat relevan di `perceive_and_think`).
 
-### Includes All `v0.4.1` Improvements & Mood Calibration
-- **Dynamic Mood Calibration:** Stops the automatic positive pull in `commit_turn`, allows negative arousal in calm chat, connects L1/L2 to L3 PAD, and shifts the default baseline to `Relaxed` `(0.05, -0.05, 0.15)`.
-- **Guardrail Relaxation:** Curiosity cooldown `5` minutes, anti-skip dreams (`DREAM_TECHNICAL_WORD_THRESHOLD = 3`, 40 episode candidates), `HABIT_TOP_K = 3`, `HABIT_MIN_SCORE = -1`, `RECALL_TECH_DOMAIN_PENALTY = 0.65`, and `LUBB_STRICT_MODE = False`.
-- **Small Updates & Reliability:** Story-first-then-idea dreams (`dream_story`), L5 adaptation system (`amirhouieh/adapt`), rich photo memory metadata (`feeling`, `when_label`), on-topic recall, varied emoji, plus Drive-backup false-positive fixes & efficiency in sleep cycle + critical-energy limit (`<= 0.10`).
-
-## [0.4.1] - 2026-11-21
-
-In-place update with no changes to the 3-pillar architecture (`memory`, `heart`, `conscious`) and 100% compatible with the `v0.4.0` SQLite schema.
-
-### Features & Improvements (Small Update)
-- **Dreams: Story First, Then Idea (`memory/dreams.py`, `v040_store.py`, `schemas.py`, `migration.py`):** Adds the additive `dream_story` column to `dream_records`, plus short dream-narrative templates per category (`date_idea`, `photo_idea`, `other`) composed before deriving `idea_text`.
-- **Anti-Skip Dreams (`config.py`, `consolidation.py`, `dreams.py`):** Lowers `DREAM_MIN_EPISODE_IMPORTANCE` (`0.45` -> `0.35`), widens sleep-cycle candidates from 20 to 40 episodes (`DREAM_CANDIDATE_LIMIT`), and relaxes `_is_technical_summary` so it only skips episodes that are genuinely technical (`>= 2` technical words, or strict technical words with no personal concept).
-- **Adaptation System, inspired by `amirhouieh/adapt` (`l5_procedural_habits.py`, `manager.py`, `cycle.py`, `mcp_server.py`):** Enables attention-weighted procedural memory on top of the `procedural_habits` table (`match_habits`, `learn_habit`, `reinforce_habit`). Supports the optional `learn_habit` and `habit_feedback` (`+1`/`-1`) parameters in `cognitive_commit_turn` and surfaces `learned_habits` (max 2) in `perceive_and_think`.
-- **Richer Photo Memory (`v040_store.py`, `manager.py`, `schemas.py`, `migration.py`):** Adds the additive `feeling` and `when_label` columns to `photo_moments` to store full moment context (who, when, feeling/atmosphere) beyond the caption, while still respecting `consent_status == "granted"`.
-- **More Relevant Episodic Recall (`l3_episodic_graph.py`, `manager.py`):** Adds keyword/entity-overlap weighting, a soft recency bonus, and a technical-domain penalty (`0.45x`) during personal chat so off-topic technical episodes are no longer pulled in. Also restores `_last_node_id` from SQLite at initialization so the `next_node_id` chain stays connected across one-shot MCP processes.
-- **Curiosity, More Often (`config.py`):** Lowers `CURIOSITY_COOLDOWN_MINUTES` (`30` -> `10` minutes) and `CURIOSITY_MIN_TURNS_BETWEEN` (`3` -> `1` turn).
-- **Contextual Emoji Variety (`heart/phrase_bank.py`, `heart/engine.py`, `schemas.py`):** Adds `EMOJI_PALETTES` and `SLEEPY_EMOJI_PALETTES` with deterministic rotation based on `total_turns` per mood octant and bubble style (still empty for `dry_short_1_bubble`), exposed via `emoji_palette` and `EmojiHint` in `tone_instruction`.
-
-### Bug Fixes & Reliability
-- **No More False-Positive Drive Backups (`drive_bridge.py`):** Fixes `push_state()` to return `False` and write an error to `stderr` when an upload fails, and to honor the `ENABLE_DRIVE_SYNC` flag.
-- **Efficient DB Backup in Sleep Cycle + Critical-Energy Guard (`config.py`, `mcp_server.py`):** Adds `DRIVE_PUSH_DB_ON_COMMIT = False` and `DRIVE_CRITICAL_ENERGY_THRESHOLD = 0.10`. `cognitive_commit_turn` only pushes `heart_state.json` (fast), while the full `cognitive_memory.db` is automatically backed up during `cognitive_sleep_cycle` or when energy <= `0.10`.
-- **Safe Persona Sync in One-Shot MCP (`mcp_server.py`):** Changes `async_mode=True` -> `False` in `cognitive_configure_persona`.
-- **`total_turns` Idempotency & Package Hygiene (`conscious/cycle.py`, `manager.py`, `.gitignore`):** Keeps `total_turns` from incrementing twice when `perceive_retry == True`, wraps SQLite connections in `try...finally`, and adds `.gitignore`.
+### Termasuk Seluruh Peningkatan `v0.4.1` & Kalibrasi Mood
+- **Kalibrasi Mood Dinamis:** Hentikan tarikan positif otomatis di `commit_turn`, izinkan arousal negatif pada obrolan tenang, sambungkan L1/L2 ke L3 PAD, dan geser baseline default ke `Relaxed` `(0.05, -0.05, 0.15)`.
+- **Pelonggaran Guardrail:** Curiosity cooldown `5` menit, mimpi anti-skip (`DREAM_TECHNICAL_WORD_THRESHOLD = 3`, kandidat 40 episode), `HABIT_TOP_K = 3`, `HABIT_MIN_SCORE = -1`, `RECALL_TECH_DOMAIN_PENALTY = 0.65`, dan `LUBB_STRICT_MODE = False`.
+- **Update Kecil & Reliabilitas:** Mimpi cerita-dulu-baru-ide (`dream_story`), sistem adaptasi L5 (`amirhouieh/adapt`), ingatan foto kaya metadata (`feeling`, `when_label`), recall anti-nyasar, emoji variatif, serta perbaikan *false-positive* & efisiensi backup Google Drive di *sleep cycle* + batas energi kritis (`<= 0.10`).

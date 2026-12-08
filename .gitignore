@@ -6,6 +6,7 @@ heart_state.json
 cognitive_memory.db
 sync_meta.json
 md_backup_hashes.json
+assets/media-generation-*.json
 *.db
 *.sqlite3
 *.db-wal

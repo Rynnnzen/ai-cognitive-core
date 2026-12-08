@@ -11,6 +11,8 @@ Fitur baru dapat dimatikan satu per satu lewat flag ENABLE_* di bawah
 (default True).
 """
 
+import os
+
 # ---------------------------------------------------------------------------
 # Feature flags v0.4.0 (matikan satu fitur tanpa menyentuh kode lain)
 # ---------------------------------------------------------------------------
@@ -114,7 +116,6 @@ HABIT_TOP_K = 3
 HABIT_MIN_SCORE = -1
 
 RECALL_TECH_DOMAIN_PENALTY = 0.65
-LUBB_STRICT_MODE = False
 ENABLE_EMOJI_PALETTE = True
 
 # ---------------------------------------------------------------------------
@@ -205,6 +206,120 @@ DRIVE_PHOTOS_AVATAR_DIR = "avatars"
 # Folder sumber foto harian yang TIDAK di-backup massal (hanya subfolder
 # memorable/favorites di dalamnya yang ikut).
 DRIVE_PHOTOS_DAILY_SOURCE_DIR = "imagine_media"
+
+# ---------------------------------------------------------------------------
+# Parameter v0.7.0 — Differential Energy, Intensity Mode & Negativity Bias
+# ---------------------------------------------------------------------------
+# Mode intensitas kognitif, dibaca dari env var (default "normal").
+# Nilai selain "normal"/"high" jatuh kembali ke "normal".
+def _intensity_mode() -> str:
+    _mode = os.environ.get("COGNITIVE_INTENSITY_MODE", "normal").strip().lower()
+    return _mode if _mode in ("normal", "high") else "normal"
+
+
+COGNITIVE_INTENSITY_MODE = _intensity_mode()
+
+# Energi diferensial (l1_neurochemical.py): beban per giliran dipisah antara
+# obrolan santai dan mode kerja. Tanpa teks pengguna (pemanggil langsung
+# layer), dipakai ENERGY_BASE_DRAIN lama agar perilaku lama tetap terjaga.
+ENERGY_CHAT_BASE_DRAIN = 0.0035   # obrolan santai: drain ringan per turn
+ENERGY_WORK_BASE_DRAIN = 0.014    # mode kerja: drain ~4x obrolan
+ENERGY_CHAT_NORADRENALINE_COEF = 0.35  # antusiasme tidak menghukum energi
+                                        # seberat stres (vs 0.7 di mode kerja)
+# Pemulihan energi langsung saat ngobrol aktif (tanpa menunggu idle >60 dtk).
+ENERGY_SOCIAL_RECHARGE_MIN = 0.006
+ENERGY_SOCIAL_RECHARGE_MAX = 0.020
+ENERGY_SOFT_CAP = 0.95            # pemulihan sosial berhenti di sini
+ENERGY_RECHARGE_TAPER_START = 0.85  # di atas ini pemulihan mengecil
+ENERGY_SOCIAL_OXYTOCIN_MIN = 0.70
+ENERGY_SOCIAL_CORTISOL_MAX = 0.25
+# Kata kunci tugas/teknis/worker untuk deteksi mode kerja dari teks.
+WORK_MODE_KEYWORDS = (
+    "cari", "cek", "buatin", "bikinin", "install", "tolong", "minta",
+    "download", "upload", "lapor", "riset", "bedah", "kode", "code",
+    "debug", "deploy", "server", "worker", "task", "bug", "audit",
+    "hunt", "bounty", "build", "analisa", "planner", "builder", "qa",
+    "test", "laporan", "jelasin", "jelaskan", "bandingkan", "hitung",
+)
+# Pesan panjang terstruktur juga dihitung mode kerja.
+WORK_MODE_LONG_MESSAGE_CHARS = 240
+WORK_MODE_STRUCTURED_MIN_LINES = 3
+WORK_MODE_STRUCTURED_MIN_CHARS = 120
+
+# LUST (l2_primary_affect.py): bobot per mode; plafon efektif lama 0.60
+# (0.30+0.30) dibuka ke 1.0. Nilai akhir di-clamp 0.0..1.0.
+LUST_NORMAL_DOPAMINE = 0.50
+LUST_NORMAL_OXYTOCIN = 0.50
+LUST_NORMAL_CORTISOL = 0.30
+LUST_HIGH_DOPAMINE = 0.70
+LUST_HIGH_OXYTOCIN = 0.70
+LUST_HIGH_CORTISOL = 0.15
+LUST_CAP = 1.0
+
+# Penalti Arousal larut malam (engine.py): diringankan saat ikatan sosial
+# sedang tinggi dalam interaksi aktif.
+LATE_NIGHT_AROUSAL_PENALTY = 0.08
+LATE_NIGHT_SOCIAL_OXYTOCIN_MIN = 0.70
+LATE_NIGHT_SOCIAL_LUST_MIN = 0.60
+LATE_NIGHT_HIGH_MODE_AROUSAL_BOOST = 0.05
+LATE_NIGHT_HIGH_MODE_PLEASURE_BOOST = 0.05
+# Prioritas nada hangat/dekat di tone_instruction saat LUST tinggi.
+WARM_CLOSE_LUST_MIN = 0.80
+
+# Negativity bias & friction streak (l4_appraisal.py, l3_mood_space.py).
+FRICTION_PLEASURE_PENALTY_STEP = 0.15   # pengali penalti P per friksi beruntun
+FRICTION_PLEASURE_PENALTY_MAX_STREAK = 4
+NEGATIVE_RECOVERY_MOMENTUM = 0.5  # pemulihan P dari negatif bertahap (x0.5)
+NEGATIVE_NUANCE_P_THRESHOLD = -0.15  # di bawah ini nuansa tidak jadi Drowsy
+
+# ---------------------------------------------------------------------------
+# Parameter v0.7.0 (tahap 2) — Jembatan Heart-Memory, Theory of Mind (user_state)
+# & Psychological Drives. Semua nilai kecil & terukur; tidak ada filter
+# moderasi di sini — ini murni parameter mesin state emosi/kognitif.
+# ---------------------------------------------------------------------------
+# Mood-Congruent Recall (l3_episodic_graph.py): bonus skor retrieval untuk
+# episode yang PAD-nya selaras dengan mood aktif + somatic tag kuat.
+MOOD_CONGRUENT_BONUS_MAX = 0.35  # bonus skor maksimal (pengali 1.0..1.35)
+MOOD_CONGRUENT_DISTANCE_SCALE = 2.0  # jarak PAD tempat keselarasan habis
+
+# Somatic Topic Triggers (l3_episodic_graph.py, conscious/cycle.py):
+# topik yang muncul lagi dan terhubung ke episode emosi kuat menyuntik
+# micro-delta neurokimia ringan sebelum appraisal giliran itu selesai.
+SOMATIC_TRIGGER_AROUSAL_MIN = 0.70  # ambang arousal_weight episode pemicu
+SOMATIC_TRIGGER_DOPAMINE = 0.03     # micro-delta dopamin (diskala arousal)
+SOMATIC_TRIGGER_OXYTOCIN = 0.02     # micro-delta oksitosin (memori positif)
+SOMATIC_TRIGGER_NORADRENALINE = 0.03  # micro-delta noradrenalin (kewaspadaan)
+SOMATIC_TRIGGER_CORTISOL = 0.01     # micro-delta kortisol (+negatif, -positif)
+SOMATIC_TRIGGER_MAX_EPISODES = 20   # episode kandidat yang dipindai per giliran
+
+# Theory of Mind — user_state (l4_appraisal.py, engine.py).
+USER_STATE_SMOOTHING = 0.20  # estimasi bergerak 20% menuju target per giliran
+USER_STATE_STRESS_HIGH = 0.60  # di atas ini tone_instruction jadi suportif
+USER_STATE_ENERGY_LOW = 0.40   # di bawah ini tone_instruction hemat beban
+USER_STATE_TIRED_KEYWORDS = (
+    "capek", "lelah", "pusing", "ngantuk", "sakit", "lemas", "lemes",
+    "stres", "stress", "beban", "penat", "lesu", "pegal", "mual",
+)
+USER_STATE_WORK_KEYWORDS = WORK_MODE_KEYWORDS  # mode kerja -> focus_mode "work"
+
+# Psychological Drives (l6_relational.py, engine.py, v040_store.py).
+# social_need: naik saat lama idle, turun saat interaksi hangat; di atas
+# ambang, heartbeat proaktif boleh menyapa lebih cepat (jeda idle diparuh).
+DRIVE_SOCIAL_WARM_DROP = 0.10
+DRIVE_SOCIAL_COLD_RISE = 0.05
+DRIVE_SOCIAL_IDLE_PER_HOUR = 0.02
+DRIVE_SOCIAL_HEARTBEAT_MIN = 0.70
+# novelty_need: naik saat topik monoton, turun saat ada kebaruan; di atas
+# ambang, penawaran curiosity boleh melewati jeda turn (bukan jeda waktu).
+DRIVE_NOVELTY_MONOTONOUS_RISE = 0.05
+DRIVE_NOVELTY_MONOTONY_MAX = 0.15  # novelty appraisal di bawah ini = monoton
+DRIVE_NOVELTY_HIGH_DROP = 0.10
+DRIVE_NOVELTY_CURIOSITY_MIN = 0.70
+# competence_need: terisi saat worker/task selesai (+ micro-boost dopamin),
+# turun sedikit saat gagal.
+DRIVE_COMPETENCE_DONE_FILL = 0.15
+DRIVE_COMPETENCE_FAILED_DROP = 0.05
+DRIVE_COMPETENCE_DOPAMINE_BOOST = 0.03
 
 # ---------------------------------------------------------------------------
 # Parameter v0.6.1 — Dashboard web ringan

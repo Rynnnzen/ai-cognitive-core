@@ -123,8 +123,8 @@ STATUS_KEYS = {
 
 
 class TestVersion061(unittest.TestCase):
-    def test_version_is_061(self):
-        self.assertEqual(__version__, "0.6.1")
+    def test_version_is_070(self):
+        self.assertEqual(__version__, "0.7.0")
         self.assertEqual(config.ENABLE_DASHBOARD, True)
         self.assertEqual(config.DASHBOARD_DEFAULT_PORT, 8000)
 

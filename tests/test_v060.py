@@ -54,6 +54,8 @@ TRAJECTORY_DIRECTIONS = {
 }
 
 # Bentuk heart_state.json v0.5.1: 17 kunci, TANPA field baru v0.6.0
+# (v0.7.0: kunci guardrail lama di "conscience" sengaja dipertahankan di
+# fixture ini — from_dict() harus mengabaikannya dengan aman.)
 # (prev_pad, high_pleasure_streak, last_pad_delta).
 OLD_HEART_STATE_V051 = {
     "last_updated_utc": "2026-11-22T10:00:00+00:00",
@@ -380,6 +382,11 @@ class TestV060Compat(unittest.TestCase):
         self.assertEqual(state.total_turns, 42)
         self.assertAlmostEqual(state.trust_score, 0.99)
         self.assertEqual(state.relationship_stage, "deep_bond")
+        # v0.7.0: field guardrail lama diabaikan dengan aman (tanpa error),
+        # conscience hanya membawa guilt/shame.
+        self.assertEqual(state.conscience.guilt, 0.0)
+        self.assertEqual(state.conscience.shame, 0.0)
+        self.assertFalse(hasattr(state.conscience, "lubb_triggered"))
 
     def test_old_heart_state_file_loads_via_engine(self):
         tmp = Path(tempfile.mkdtemp(prefix="aya_v060_heart_"))
@@ -400,8 +407,8 @@ class TestV060Compat(unittest.TestCase):
         self.assertEqual(restored.high_pleasure_streak, 2)
         self.assertEqual(restored.last_pad_delta["direction"], "warming_up")
 
-    def test_version_is_060(self):
-        self.assertEqual(__version__, "0.6.1")
+    def test_version_is_070(self):
+        self.assertEqual(__version__, "0.7.0")
         self.assertTrue(config.ENABLE_PAD_EXPANSION)
 
 
@@ -420,7 +427,7 @@ class TestV060MCPStatus(unittest.TestCase):
     def test_get_status_has_v060(self):
         ms = self.ms
         st = json.loads(ms.cognitive_get_status())
-        self.assertEqual(st["v060"]["core_version"], "0.6.1")
+        self.assertEqual(st["v060"]["core_version"], "0.7.0")
         pe = st["v060"]["pad_expansion"]
         for key in ("pad_magnitude", "mood_intensity", "emotional_nuance",
                     "pad_trajectory", "high_pleasure_streak"):
@@ -440,11 +447,11 @@ class TestV060MCPStatus(unittest.TestCase):
 
     def test_commit_turn_returns_pad_expansion(self):
         ms = self.ms
-        out = json.loads(ms.cognitive_perceive_and_think("halo, aku senang banget hari ini"))
+        out = json.loads(ms.cognitive_perceive_and_think("halo sayang, aku senang banget hari ini"))
         self.assertIn("Nuance=", out["emotional_directive"]["tone_instruction"])
         commit = json.loads(ms.cognitive_commit_turn(
-            user_input="halo, aku senang banget hari ini",
-            agent_response="halo",
+            user_input="halo sayang, aku senang banget hari ini",
+            agent_response="halo sayang",
             inner_monologue="tes v0.6.0",
         ))
         self.assertEqual(commit["status"], "committed")

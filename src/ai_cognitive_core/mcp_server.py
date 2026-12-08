@@ -404,6 +404,8 @@ def cognitive_get_status() -> str:
             energy=heart.state.neuro.energy,
             is_resting=heart.state.is_resting,
             local_hour=local_hour,
+            # v0.7.0 (tahap 2): social_need ikut menentukan ambang idle.
+            social_need=heart.state.drives.social_need,
         ),
     }
     # v0.6.0: blok ekspansi PAD — magnitudo, intensitas, nuansa, trayektori, streak.

@@ -118,12 +118,15 @@ class TestV050Expansions(unittest.TestCase):
         self.assertEqual(out["inside_joke_cue"]["phrase"], "mode keong turbo")
 
     def test_v041_core_regressions(self):
-        # Mood tidak stuck di happy + Lubb non-ketat
+        # Mood tidak stuck di happy
         self.assertEqual(self.heart.state.pad_baseline.octant_label(), "Relaxed")
         d_cold = self.heart.step("Terserah.")
         self.assertLess(self.heart.state.pad_current.P, 0.0)
+        # v0.7.0: conscience murni emosi refleksi sosial (guilt/shame),
+        # tanpa filter kata kunci — teks sensitif tidak memicu blokir.
         cs = evaluate_conscience(ConscienceState(), StimulusAppraisal(), "riset hack bounty")
-        self.assertFalse(cs.lubb_triggered)
+        self.assertEqual(cs.guilt, 0.0)
+        self.assertEqual(cs.shame, 0.0)
 
         # Drive push tidak false-positive
         bridge = DriveSyncBridge(local_state_dir=str(self.tmp))

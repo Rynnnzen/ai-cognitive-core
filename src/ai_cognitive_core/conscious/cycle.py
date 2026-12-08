@@ -2,7 +2,12 @@ from typing import Optional
 from ai_cognitive_core import config
 from ai_cognitive_core.schemas import ConsciousBroadcast, EmotionalDirective
 from ai_cognitive_core.heart.engine import HeartEngine
-from ai_cognitive_core.heart.layers.l1_neurochemical import current_local_hour, get_circadian_phase
+from ai_cognitive_core.heart.layers.l1_neurochemical import (
+    apply_somatic_trigger,
+    current_local_hour,
+    get_circadian_phase,
+)
+from ai_cognitive_core.memory.layers.l3_episodic_graph import somatic_trigger_delta
 from ai_cognitive_core.heart import phrase_bank
 from ai_cognitive_core.heart.layers.l4_appraisal import fast_heuristic_appraisal
 from ai_cognitive_core.memory.manager import MemoryManager
@@ -56,6 +61,27 @@ class CognitiveCycleRunner:
         if not perceive_retry:
             self.heart.state.total_turns += 1
         energy_before = self.heart.state.neuro.energy
+
+        # v0.7.0 (tahap 2): Somatic Topic Triggers — topik yang muncul
+        # lagi dan terhubung ke episode emosi kuat menyuntik micro-delta
+        # neurokimia ringan SEBELUM appraisal giliran ini selesai.
+        somatic_info = None
+        _triggers = _safe_optional(
+            lambda: self.memory.detect_somatic_triggers(user_input), []
+        )
+        if _triggers:
+            _delta = somatic_trigger_delta(_triggers, self.heart.state.pad_current)
+            if _delta:
+                self.heart.state.neuro = apply_somatic_trigger(
+                    self.heart.state.neuro, _delta
+                )
+                somatic_info = {
+                    "trigger_node_id": _delta.get("trigger_node_id"),
+                    "arousal_weight": _triggers[0].get("arousal_weight"),
+                    "delta": {
+                        k: v for k, v in _delta.items() if k != "trigger_node_id"
+                    },
+                }
 
         # 2. Heart 7-Layer Fast Step (dengan deteksi micro-cues & jeda waktu balas)
         directive: EmotionalDirective = self.heart.step(
@@ -113,6 +139,8 @@ class CognitiveCycleRunner:
             "recalled_episodes": [ep.model_dump() for ep in episodes],
             "semantic_facts": [f.model_dump() for f in facts],
         }
+        if somatic_info:
+            result["somatic_trigger"] = somatic_info
 
         # 5b. v0.4.1/v0.5.0 — L5 Procedural Habits, Worker Blackboard, Inside Joke, Sirkadian & Relasi
         # v0.5.1 (M10): pemanggilan fitur opsional dibungkus agar satu
@@ -156,6 +184,8 @@ class CognitiveCycleRunner:
                 bubble_style=directive.bubble_style,
                 texting_style=texting_style,
                 total_turns=self.heart.state.total_turns,
+                # v0.7.0 (tahap 2): novelty_need tinggi mendorong curiosity.
+                novelty_need=self.heart.state.drives.novelty_need,
             ),
             None,
         )

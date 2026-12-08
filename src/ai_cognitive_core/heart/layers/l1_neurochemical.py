@@ -99,11 +99,85 @@ def _damp_high_positive(current: float, delta: float) -> float:
     return delta
 
 
+def detect_work_mode(user_text: str) -> bool:
+    """v0.7.0: deteksi mode kerja dari teks pengguna.
+
+    Mode kerja = ada kata kunci tugas/teknis/worker, atau pesan panjang
+    terstruktur (panjang sekali, atau multi-baris yang cukup panjang).
+    Dipakai untuk beban energi diferensial; bukan filter konten.
+    """
+    if not user_text:
+        return False
+    lower = user_text.lower()
+    words = set(lower.split())
+    if words.intersection(set(getattr(config, "WORK_MODE_KEYWORDS", ()))):
+        return True
+    if len(user_text) >= int(getattr(config, "WORK_MODE_LONG_MESSAGE_CHARS", 240)):
+        return True
+    lines = [ln for ln in user_text.splitlines() if ln.strip()]
+    if (
+        len(lines) >= int(getattr(config, "WORK_MODE_STRUCTURED_MIN_LINES", 3))
+        and len(user_text) >= int(getattr(config, "WORK_MODE_STRUCTURED_MIN_CHARS", 120))
+    ):
+        return True
+    return False
+
+
+def _social_recharge_amount(
+    energy: float,
+    appraisal: StimulusAppraisal,
+    oxytocin: float,
+    cortisol: float,
+) -> float:
+    """v0.7.0: pemulihan energi langsung saat ngobrol aktif.
+
+    Syarat (salah satu, mode non-kerja): obrolan menyenangkan
+    (goal_conduciveness > 0.20), ada fulfilled_needs, atau kondisi sosial
+    nyaman (oxytocin >= 0.70 dan cortisol <= 0.25). Besaran 0.006..0.020
+    per turn; mengecil saat energi > 0.85 dan berhenti di soft cap 0.95.
+    """
+    recharge = 0.0
+    if appraisal.goal_conduciveness > 0.20:
+        recharge = float(getattr(config, "ENERGY_SOCIAL_RECHARGE_MIN", 0.006)) + (
+            float(getattr(config, "ENERGY_SOCIAL_RECHARGE_MAX", 0.020))
+            - float(getattr(config, "ENERGY_SOCIAL_RECHARGE_MIN", 0.006))
+        ) * min(1.0, appraisal.goal_conduciveness)
+    elif appraisal.fulfilled_needs:
+        recharge = 0.010
+    elif oxytocin >= float(getattr(config, "ENERGY_SOCIAL_OXYTOCIN_MIN", 0.70)) and cortisol <= float(
+        getattr(config, "ENERGY_SOCIAL_CORTISOL_MAX", 0.25)
+    ):
+        recharge = 0.012
+    if recharge <= 0.0:
+        return 0.0
+    taper_start = float(getattr(config, "ENERGY_RECHARGE_TAPER_START", 0.85))
+    soft_cap = float(getattr(config, "ENERGY_SOFT_CAP", 0.95))
+    if energy >= soft_cap:
+        return 0.0
+    if energy > taper_start:
+        recharge *= max(0.0, (soft_cap - energy) / (soft_cap - taper_start))
+    return recharge
+
+
+def apply_somatic_trigger(neuro: NeuroState, delta: dict) -> NeuroState:
+    """v0.7.0 (tahap 2): terapkan micro-delta neurokimia dari somatic
+    topic trigger. Delta kecil (<= ~0.03 per hormon), di-clamp 0.0..1.0.
+    Kunci 'trigger_node_id' diabaikan (bukan hormon).
+    """
+    data = neuro.model_dump()
+    for key in ("dopamine", "oxytocin", "noradrenaline", "cortisol"):
+        if key in delta:
+            data[key] = round(max(0.0, min(1.0, data[key] + float(delta[key]))), 4)
+    return NeuroState(**data)
+
+
 def update_neurochemistry(
     neuro: NeuroState,
     appraisal: StimulusAppraisal,
     drain_energy: bool = True,
     local_hour: Optional[int] = None,
+    user_text: Optional[str] = None,
+    work_mode: Optional[bool] = None,
 ) -> NeuroState:
     # Social buffering: Oksitosin meredam lonjakan kortisol
     social_buffer = max(0.35, 1.0 - 0.55 * neuro.oxytocin)
@@ -137,17 +211,41 @@ def update_neurochemistry(
     noradrenaline = min(1.0, max(0.0, raw_nor + 0.10 * (base.noradrenaline - raw_nor)))
 
     if drain_energy:
-        # Kuras energi proporsional dengan intensitas emosi & stres (hanya 1x per turn).
-        # v0.4.0 fase tes: koefisien dasar 0.012 -> 0.010 (lihat config.py);
-        # skala noradrenaline/cortisol & lantai 0.05 tidak berubah.
-        drain = config.ENERGY_BASE_DRAIN * (
-            1.0 + config.ENERGY_NORADRENALINE_COEF * noradrenaline
+        # v0.7.0: beban energi diferensial. Tanpa teks/mode eksplisit
+        # (pemanggil langsung layer & tes lama), dipakai rumus lama
+        # ENERGY_BASE_DRAIN agar perilaku lama tetap terjaga. Dengan teks,
+        # chat_mode ringan (~0.0035/turn; koefisien noradrenalin diparuh
+        # karena antusiasme tidak menghukum energi seberat stres) dan
+        # work_mode berat (~0.014/turn).
+        if work_mode is None and user_text is None:
+            base_drain = config.ENERGY_BASE_DRAIN
+            nor_coef = config.ENERGY_NORADRENALINE_COEF
+        else:
+            is_work = work_mode if work_mode is not None else detect_work_mode(user_text or "")
+            if is_work:
+                base_drain = float(getattr(config, "ENERGY_WORK_BASE_DRAIN", 0.014))
+                nor_coef = config.ENERGY_NORADRENALINE_COEF
+            else:
+                base_drain = float(getattr(config, "ENERGY_CHAT_BASE_DRAIN", 0.0035))
+                nor_coef = float(getattr(config, "ENERGY_CHAT_NORADRENALINE_COEF", 0.35))
+        drain = base_drain * (
+            1.0 + nor_coef * noradrenaline
             + config.ENERGY_CORTISOL_COEF * cortisol
         )
         if local_hour is not None and getattr(config, "ENABLE_CIRCADIAN_RHYTHM", True):
             if get_circadian_phase(local_hour) == "late_night":
                 drain *= float(getattr(config, "CIRCADIAN_LATE_NIGHT_DRAIN_MULT", 1.30))
         energy = min(1.0, max(config.ENERGY_FLOOR, neuro.energy - drain))
+        # v0.7.0: pemulihan sosial langsung saat ngobrol aktif (non-kerja).
+        if work_mode is not None or user_text is not None:
+            is_work = work_mode if work_mode is not None else detect_work_mode(user_text or "")
+            if not is_work:
+                recharge = _social_recharge_amount(energy, appraisal, oxytocin, cortisol)
+                if recharge > 0.0:
+                    energy = min(
+                        float(getattr(config, "ENERGY_SOFT_CAP", 0.95)),
+                        round(energy + recharge, 4),
+                    )
     else:
         energy = neuro.energy
 

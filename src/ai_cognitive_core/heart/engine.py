@@ -28,9 +28,17 @@ from ai_cognitive_core.heart.layers.l3_mood_space import (
     detect_coactivation,
     pull_push_update,
 )
-from ai_cognitive_core.heart.layers.l4_appraisal import appraisal_to_pad_delta, fast_heuristic_appraisal
+from ai_cognitive_core.heart.layers.l4_appraisal import (
+    appraisal_to_pad_delta,
+    fast_heuristic_appraisal,
+    update_user_state,
+)
 from ai_cognitive_core.heart.layers.l5_defense import select_defense_mechanism
-from ai_cognitive_core.heart.layers.l6_relational import compute_attachment_multiplier, update_core_needs
+from ai_cognitive_core.heart.layers.l6_relational import (
+    compute_attachment_multiplier,
+    update_core_needs,
+    update_psychological_drives,
+)
 from ai_cognitive_core.heart.layers.l7_conscience import evaluate_conscience
 from ai_cognitive_core.heart import phrase_bank
 
@@ -124,6 +132,16 @@ class HeartEngine:
             self.state.pad_baseline,
             delta_seconds if not self.state.is_resting else max(delta_seconds, 1800.0),
         )
+        # v0.7.0 (tahap 2): social_need naik saat lama tidak berinteraksi.
+        self.state.drives.social_need = round(
+            min(
+                1.0,
+                self.state.drives.social_need
+                + float(getattr(config, "DRIVE_SOCIAL_IDLE_PER_HOUR", 0.02))
+                * (delta_seconds / 3600.0),
+            ),
+            4,
+        )
         # Jika sudah bangun karena diajak chat, matikan status resting
         if self.state.is_resting:
             self.state.is_resting = False
@@ -161,14 +179,29 @@ class HeartEngine:
     ) -> EmotionalDirective:
         appraisal = explicit_appraisal or fast_heuristic_appraisal(user_text, elapsed_seconds=elapsed_seconds)
 
+        local_hour = current_local_hour() if getattr(config, "ENABLE_CIRCADIAN_RHYTHM", True) else None
+
+        # v0.7.0 (tahap 2): Theory of Mind — estimasi kondisi user, dan
+        # Psychological Drives — kebutuhan homeostasis per giliran.
+        self.state.user_state = update_user_state(
+            self.state.user_state,
+            user_text,
+            appraisal,
+            local_hour=local_hour,
+            elapsed_seconds=elapsed_seconds,
+        )
+        self.state.drives = update_psychological_drives(self.state.drives, appraisal)
+
         # L6: Relational & Core Needs
         self.state.core_needs = update_core_needs(self.state.core_needs, appraisal)
         att_mult = compute_attachment_multiplier(self.state.attachment_style)
 
         # L1: Neurochemistry + Ritme Sirkadian (v0.5.0)
-        local_hour = current_local_hour() if getattr(config, "ENABLE_CIRCADIAN_RHYTHM", True) else None
+        # v0.7.0: user_text diteruskan agar beban energi diferensial
+        # (chat vs work) & pemulihan sosial bisa bekerja.
         self.state.neuro = update_neurochemistry(
-            self.state.neuro, appraisal, drain_energy=drain_energy, local_hour=local_hour
+            self.state.neuro, appraisal, drain_energy=drain_energy, local_hour=local_hour,
+            user_text=user_text,
         )
 
         # L2: 7 Panksepp Circuits
@@ -177,12 +210,34 @@ class HeartEngine:
         )
 
         # L3: PAD Pull-Push Engine & Coactivation (terhubung ke L1/L2 + Sirkadian)
-        pad_delta = appraisal_to_pad_delta(appraisal)
+        # v0.7.0: friction streak (giliran negatif beruntun sebelum giliran
+        # ini) memperberat penalti Pleasure.
+        pad_delta = appraisal_to_pad_delta(
+            appraisal, friction_streak=self.state.consecutive_negative_octant_turns
+        )
         if self.state.neuro.energy < 0.45:
             fatigue_ratio = (0.45 - self.state.neuro.energy) / 0.45
             pad_delta.A -= 0.08 + 0.18 * fatigue_ratio
+        # v0.7.0: penalti Arousal larut malam diringankan saat ikatan sosial
+        # sedang tinggi dalam interaksi aktif (oxytocin & LUST tinggi):
+        # normal -> penalti 50%; high -> bypass 100% + boost Arousal/
+        # Pleasure + pelambatan tarikan ke baseline 50%.
+        baseline_pull_scale = 1.0
         if local_hour is not None and get_circadian_phase(local_hour) == "late_night":
-            pad_delta.A -= 0.08
+            penalty = float(getattr(config, "LATE_NIGHT_AROUSAL_PENALTY", 0.08))
+            social_high = (
+                self.state.neuro.oxytocin >= float(getattr(config, "LATE_NIGHT_SOCIAL_OXYTOCIN_MIN", 0.70))
+                and self.state.primary_affects.LUST >= float(getattr(config, "LATE_NIGHT_SOCIAL_LUST_MIN", 0.60))
+            )
+            if social_high:
+                if str(getattr(config, "COGNITIVE_INTENSITY_MODE", "normal")).lower() == "high":
+                    penalty = 0.0
+                    pad_delta.A += float(getattr(config, "LATE_NIGHT_HIGH_MODE_AROUSAL_BOOST", 0.05))
+                    pad_delta.P += float(getattr(config, "LATE_NIGHT_HIGH_MODE_PLEASURE_BOOST", 0.05))
+                    baseline_pull_scale = 0.5
+                else:
+                    penalty *= 0.5
+            pad_delta.A -= penalty
         neg_affect = max(
             self.state.primary_affects.FEAR,
             self.state.primary_affects.RAGE,
@@ -205,6 +260,7 @@ class HeartEngine:
             self.state.pad_baseline,
             pad_delta,
             inertia_pi1=self.state.emotional_inertia_pi1,
+            baseline_pull_scale=baseline_pull_scale,
         )
         # v0.6.0: elastisitas hedonik + jejak PAD (streak, prev, delta).
         if getattr(config, "ENABLE_PAD_EXPANSION", True):
@@ -222,7 +278,7 @@ class HeartEngine:
         else:
             self.state.consecutive_negative_octant_turns = 0
 
-        # L7: Conscience & Lubb Guardrail
+        # L7: Conscience (social reflection: guilt & shame)
         self.state.conscience = evaluate_conscience(self.state.conscience, appraisal, user_text)
 
         # L5: Ego Defense Shield
@@ -318,6 +374,12 @@ class HeartEngine:
             f"DominantCircuit={dominant_affect}",
             f"BubbleChatRule={bubble_desc}",
         ]
+        # v0.7.0: prioritas nada hangat/dekat saat LUST tinggi di deep_bond.
+        if (
+            self.state.primary_affects.LUST >= float(getattr(config, "WARM_CLOSE_LUST_MIN", 0.80))
+            and self.state.relationship_stage == "deep_bond"
+        ):
+            tone_parts.insert(0, "ToneWarmClose=hangat, dekat, dan penuh kasih")
         if pad_expansion:
             tone_parts.append(f"Nuance={emotional_nuance}")
             if pad_trajectory.get("direction") != "steady":
@@ -328,6 +390,20 @@ class HeartEngine:
             tone_parts.append(f"Defense={self.state.active_defense.value}")
         if user_texting_style != "normal":
             tone_parts.append(f"UserTextingStyle={user_texting_style}")
+        # v0.7.0 (tahap 2): Theory of Mind & drives ikut memengaruhi nada.
+        _us = self.state.user_state
+        if _us.stress >= float(getattr(config, "USER_STATE_STRESS_HIGH", 0.60)):
+            tone_parts.append("UserState=lelah/stres, nada lembut & suportif")
+        elif _us.energy < float(getattr(config, "USER_STATE_ENERGY_LOW", 0.40)):
+            tone_parts.append("UserState=energi rendah, jangan membebani")
+        if _us.focus_mode == "work":
+            tone_parts.append("UserState=mode kerja, ringkas & to-the-point")
+        if _us.mood_trend == "cooling":
+            tone_parts.append("UserState=mood menurun, hati-hati & hangat")
+        if self.state.drives.social_need >= 0.70:
+            tone_parts.append("SocialNeed=tinggi, boleh menyapa duluan")
+        if self.state.drives.novelty_need >= 0.70:
+            tone_parts.append("NoveltyNeed=tinggi, boleh tawarkan topik baru")
         if self.state.conscience.guilt > 0.3:
             guilt_fragment, _ = phrase_bank.get_guilt_fragment(seed_material)
             tone_parts.append(guilt_fragment)
@@ -344,7 +420,9 @@ class HeartEngine:
             bubble_style=bubble_style,
             recommended_bubbles=rec_bubbles,
             max_words_per_bubble=max_words,
-            conscience_override=self.state.conscience.lubb_reason,
+            # v0.7.0: tidak ada lagi override blokir dari modul — field ini
+            # dipertahankan (nullable) demi kompatibilitas konsumen lama.
+            conscience_override=None,
             tone_instruction="; ".join(tone_parts),
             emoji_palette=emoji_palette,
             pad_magnitude=pad_magnitude,
@@ -354,14 +432,41 @@ class HeartEngine:
         )
 
     def apply_worker_outcome(self, status: str) -> None:
-        """v0.5.0: Reaksi emosional halus saat worker bot selesai atau gagal."""
+        """v0.5.0: Reaksi emosional halus saat worker bot selesai atau gagal.
+        v0.7.0 (tahap 2): competence_need terisi saat tugas selesai
+        (+ micro-boost dopamin) dan turun sedikit saat gagal.
+        """
         if status == "done":
-            self.state.neuro.dopamine = round(min(1.0, self.state.neuro.dopamine + 0.06), 4)
+            self.state.neuro.dopamine = round(
+                min(
+                    1.0,
+                    self.state.neuro.dopamine
+                    + 0.06
+                    + float(getattr(config, "DRIVE_COMPETENCE_DOPAMINE_BOOST", 0.03)),
+                ),
+                4,
+            )
+            self.state.drives.competence_need = round(
+                min(
+                    1.0,
+                    self.state.drives.competence_need
+                    + float(getattr(config, "DRIVE_COMPETENCE_DONE_FILL", 0.15)),
+                ),
+                4,
+            )
             self.state.pad_current = self.state.pad_current.clamp()
             self.state.pad_current.P = round(min(1.0, self.state.pad_current.P + 0.08), 4)
             self.save()
         elif status == "failed":
             self.state.neuro.cortisol = round(min(1.0, self.state.neuro.cortisol + 0.08), 4)
+            self.state.drives.competence_need = round(
+                max(
+                    0.0,
+                    self.state.drives.competence_need
+                    - float(getattr(config, "DRIVE_COMPETENCE_FAILED_DROP", 0.05)),
+                ),
+                4,
+            )
             self.state.pad_current.P = round(max(-1.0, self.state.pad_current.P - 0.10), 4)
             self.state.pad_current.A = round(min(1.0, self.state.pad_current.A + 0.08), 4)
             self.save()

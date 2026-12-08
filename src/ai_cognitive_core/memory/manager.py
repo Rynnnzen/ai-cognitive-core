@@ -131,6 +131,58 @@ class MemoryManager:
         finally:
             conn.close()
 
+    def detect_somatic_triggers(self, user_text: str) -> List[dict]:
+        """v0.7.0 (tahap 2): cari episode emosi kuat yang topik/entitasnya
+        muncul lagi di teks pengguna.
+
+        Mengembalikan daftar dict (diurutkan berdasarkan arousal_weight):
+        node_id, arousal_weight, pad_at_encoding (dict P/A/D), overlap
+        (fraksi token query yang cocok). Hanya episode dengan
+        arousal_weight >= SOMATIC_TRIGGER_AROUSAL_MIN dan overlap > 0.
+        Dipakai cycle sebelum appraisal giliran itu selesai.
+        """
+        from ai_cognitive_core.memory.layers.l3_episodic_graph import _content_tokens
+
+        q_tokens = _content_tokens(user_text or "")
+        if not q_tokens:
+            return []
+        conn = sqlite3.connect(str(self.db_path))
+        try:
+            rows = conn.execute(
+                """
+                SELECT node_id, summary, entities_json, pad_json, arousal_weight
+                FROM episodic_nodes
+                WHERE arousal_weight >= ?
+                ORDER BY arousal_weight DESC
+                LIMIT ?
+                """,
+                (
+                    float(getattr(config, "SOMATIC_TRIGGER_AROUSAL_MIN", 0.70)),
+                    int(getattr(config, "SOMATIC_TRIGGER_MAX_EPISODES", 20)),
+                ),
+            ).fetchall()
+        finally:
+            conn.close()
+        hits: List[dict] = []
+        for node_id, summary, entities_json, pad_json, arousal_weight in rows:
+            try:
+                entities = json.loads(entities_json or "[]")
+                pad_enc = json.loads(pad_json or "{}")
+            except Exception:
+                continue
+            ep_tokens = _content_tokens(summary or "") | {str(e).lower() for e in entities}
+            overlap = len(q_tokens & ep_tokens) / max(1, len(q_tokens))
+            if overlap > 0.0:
+                hits.append(
+                    {
+                        "node_id": node_id,
+                        "arousal_weight": float(arousal_weight),
+                        "pad_at_encoding": pad_enc,
+                        "overlap": round(overlap, 4),
+                    }
+                )
+        return hits
+
     def _insert_episode(
         self,
         conn: sqlite3.Connection,

@@ -13,9 +13,6 @@ def synthesize_inner_monologue_seed(state: HeartState, directive: EmotionalDirec
     seed_material = f"{state.total_turns}|{directive.mood_octant}|{directive.bubble_style}"
     energy = state.neuro.energy
 
-    if state.conscience.lubb_triggered:
-        text, _ = phrase_bank.get_monologue_seed("lubb", seed_material)
-        return text
     if directive.bubble_style == "dry_short_1_bubble":
         text, _ = phrase_bank.get_monologue_seed("dry_short_1_bubble", seed_material)
         return text
