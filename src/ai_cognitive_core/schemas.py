@@ -125,6 +125,12 @@ class UserState(SerializableModel):
     stress: float = 0.20   # estimasi stres user (0.0..1.0)
     focus_mode: str = "chat"  # "chat" | "work" | "rest"
     mood_trend: str = "steady"  # "warming" | "cooling" | "steady"
+    # v0.7.2: pola chat lintas giliran — kelelahan & kesedihan yang
+    # terdeteksi dari perubahan gaya pesan, bukan hanya kata kunci.
+    fatigue: float = 0.0   # estimasi kelelahan user (0.0..1.0)
+    sadness: float = 0.0   # estimasi kesedihan user (0.0..1.0)
+    message_length_baseline: float = 0.0  # EMA panjang pesan (karakter)
+    pattern_turns: int = 0  # jumlah giliran yang sudah masuk baseline
 
 
 @dataclass
@@ -228,7 +234,7 @@ class HeartState(SerializableModel):
                 **{
                     k: v
                     for k, v in (data.get("user_state") or {}).items()
-                    if k in {"energy", "stress", "focus_mode", "mood_trend"}
+                    if k in {"energy", "stress", "focus_mode", "mood_trend", "fatigue", "sadness", "message_length_baseline", "pattern_turns"}
                 }
             ),
             drives=PsychologicalDrives(

@@ -3,6 +3,8 @@ token.json
 client_secret.json
 service_account.json
 heart_state.json
+mood_history.jsonl
+backups/
 cognitive_memory.db
 sync_meta.json
 md_backup_hashes.json

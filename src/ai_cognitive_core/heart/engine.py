@@ -41,13 +41,25 @@ from ai_cognitive_core.heart.layers.l6_relational import (
 )
 from ai_cognitive_core.heart.layers.l7_conscience import evaluate_conscience
 from ai_cognitive_core.heart import phrase_bank
+from ai_cognitive_core import mood_history as mood_history_mod
+from ai_cognitive_core import state_backup
 
 
 class HeartEngine:
     """Orkestrator 7 Layer Modul Heart (Time-Based Energy & Bubble Chat Pacing)."""
 
     def __init__(self, state_path: Path):
-        self.state_path = state_path
+        self.state_path = Path(state_path)
+        # v0.7.2: cold-start auto-restore — pada VM/mesin baru state
+        # lokal belum ada atau kosong; coba pulihkan snapshot backup
+        # terbaru (folder backup terkonfigurasi / bawaan) sebelum
+        # fallback ke state default. Best-effort, tidak pernah fatal.
+        self._turns_since_backup = 0
+        try:
+            if not self.state_path.exists() or self.state_path.stat().st_size == 0:
+                state_backup.restore_latest_snapshot(self.state_path.parent)
+        except Exception:
+            pass
         self.state = self._load()
         # v0.4.0: seed frasa terakhir yang dipakai build_directive (diagnostik).
         self.last_phrase_seed: str = ""
@@ -100,8 +112,14 @@ class HeartEngine:
                 )
             except Exception:
                 pass  # File lama rusak/tidak terbaca — jangan jadikan .bak.
+        self.state_path.parent.mkdir(parents=True, exist_ok=True)
         tmp_path = self.state_path.with_name(f"{self.state_path.name}.tmp")
-        tmp_path.write_text(payload, encoding="utf-8")
+        # v0.7.2: commit atomik per giliran — tulis file sementara,
+        # fsync, lalu os.replace agar state tidak pernah setengah tertulis.
+        with tmp_path.open("w", encoding="utf-8") as handle:
+            handle.write(payload)
+            handle.flush()
+            os.fsync(handle.fileno())
         os.replace(str(tmp_path), str(self.state_path))
 
     def compute_local_elapsed_seconds(self) -> float:
@@ -306,7 +324,29 @@ class HeartEngine:
                 self.state.relationship_stage = "guarded"
 
         self.save()
-        return self.build_directive(dominant_affect, secondary_affect, appraisal.texting_style_detected)
+        directive = self.build_directive(
+            dominant_affect, secondary_affect, appraisal.texting_style_detected
+        )
+        # v0.7.2: log mood per giliran (append-only) + backup snapshot
+        # berkala ter-debounce di thread latar. Keduanya best-effort dan
+        # tidak memblokir respons utama.
+        if getattr(config, "ENABLE_MOOD_HISTORY", True):
+            mood_history_mod.append_mood_entry(
+                self.state_path.parent,
+                mood_history_mod.build_mood_entry(
+                    self.state,
+                    emotional_nuance=directive.emotional_nuance,
+                    trigger=dominant_affect,
+                ),
+            )
+        self._turns_since_backup += 1
+        if (
+            getattr(config, "ENABLE_STATE_BACKUP", True)
+            and self._turns_since_backup >= state_backup.backup_interval_turns()
+        ):
+            self._turns_since_backup = 0
+            state_backup.maybe_backup_async(self.state_path.parent)
+        return directive
 
     def build_directive(
         self,
@@ -400,6 +440,11 @@ class HeartEngine:
             tone_parts.append("UserState=mode kerja, ringkas & to-the-point")
         if _us.mood_trend == "cooling":
             tone_parts.append("UserState=mood menurun, hati-hati & hangat")
+        # v0.7.2: pola capek/sedih lintas giliran -> nada hangat suportif.
+        if getattr(_us, "fatigue", 0.0) >= float(getattr(config, "USER_STATE_FATIGUE_HIGH", 0.55)):
+            tone_parts.append("UserState=terlihat capek, nada lembut, jangan membebani, tawarkan istirahat")
+        if getattr(_us, "sadness", 0.0) >= float(getattr(config, "USER_STATE_SADNESS_HIGH", 0.50)):
+            tone_parts.append("UserState=terlihat sedih, nada hangat & suportif, dengarkan dulu")
         if self.state.drives.social_need >= 0.70:
             tone_parts.append("SocialNeed=tinggi, boleh menyapa duluan")
         if self.state.drives.novelty_need >= 0.70:

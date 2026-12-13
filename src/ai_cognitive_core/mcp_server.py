@@ -18,6 +18,8 @@ from ai_cognitive_core.memory.consolidation import run_sleep_consolidation
 from ai_cognitive_core.memory import migration
 from ai_cognitive_core.conscious.cycle import CognitiveCycleRunner
 from ai_cognitive_core.schemas import StimulusAppraisal
+from ai_cognitive_core import mood_history as mood_history_mod
+from ai_cognitive_core import state_backup
 
 try:
     from mcp.server.fastmcp import FastMCP
@@ -421,6 +423,19 @@ def cognitive_get_status() -> str:
         _mag, _intensity = 0.0, "mild"
         _nuance = "Calm"
         _trajectory = {"dp": 0.0, "da": 0.0, "dd": 0.0, "direction": "steady"}
+    # v0.7.2: ringkasan ringan tren mood harian + status backup snapshot.
+    snapshot["v072"] = {
+        "core_version": __version__,
+        "mood_history": mood_history_mod.daily_mood_summary(bridge.local_dir, days=7),
+        "backup": {
+            "enabled": state_backup.backup_enabled(),
+            "interval_turns": state_backup.backup_interval_turns(),
+        },
+        "user_patterns": {
+            "fatigue": heart.state.user_state.fatigue,
+            "sadness": heart.state.user_state.sadness,
+        },
+    }
     snapshot["v060"] = {
         "core_version": __version__,
         "pad_expansion": {

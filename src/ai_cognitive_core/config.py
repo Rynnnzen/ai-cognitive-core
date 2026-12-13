@@ -330,3 +330,28 @@ DRIVE_COMPETENCE_DOPAMINE_BOOST = 0.03
 ENABLE_DASHBOARD = True
 DASHBOARD_DEFAULT_PORT = 8000
 DASHBOARD_GRAPH_LIMIT = 200
+
+# ---------------------------------------------------------------------------
+# Parameter v0.7.2 — Kontinuitas state, backup/restore, log mood, pola chat
+# ---------------------------------------------------------------------------
+# Backup snapshot berkala (state_backup.py). Konfigurasi utama lewat env
+# var opsional: COGNITIVE_BACKUP_ENABLED, COGNITIVE_BACKUP_DIR,
+# COGNITIVE_BACKUP_INTERVAL_TURNS, COGNITIVE_STATE_DIR. Tanpa env var,
+# backup berkala mati dan restore cold-start hanya membaca folder backup
+# bawaan di dalam state dir bila snapshot memang ada — aman offline/tes.
+ENABLE_STATE_BACKUP = True
+ENABLE_MOOD_HISTORY = True
+MOOD_HISTORY_FILENAME = "mood_history.jsonl"
+
+# Deteksi capek/sedih dari pola chat (l4_appraisal.py): ambang nada.
+USER_STATE_FATIGUE_HIGH = 0.55
+USER_STATE_SADNESS_HIGH = 0.50
+USER_STATE_BASELINE_ALPHA = 0.15  # EMA panjang pesan untuk baseline user
+
+# Konsolidasi memori jangka panjang (memory/consolidation.py): episode
+# dengan bobot emosi/somatic kuat dipertahankan dari decay & pruning.
+CONSOLIDATION_MAX_PROMOTED = 12
+CONSOLIDATION_PROMOTE_IMPORTANCE_MIN = 0.55
+CONSOLIDATION_PRESERVE_AROUSAL_MIN = 0.70
+CONSOLIDATION_MILESTONE_AROUSAL_MIN = 0.80
+CONSOLIDATION_MILESTONE_IMPORTANCE_MIN = 0.85

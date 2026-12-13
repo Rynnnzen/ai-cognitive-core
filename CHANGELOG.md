@@ -1,5 +1,79 @@
 # Changelog — ai_cognitive_core
 
+## [0.7.2] - 2026-12-13
+
+Release **v0.7.2** — state continuity across turns and machines: atomic
+per-turn commit, snapshot backup with cold-start auto-restore, stronger
+long-term memory consolidation, fatigue/sadness detection from chat
+patterns, and a daily mood history log. The 3-pillar architecture
+(`memory`, `heart`, `conscious`), the 5-tool MCP contract, and full
+compatibility with existing `heart_state.json` files are preserved (new
+fields have safe defaults, no migration).
+
+### Per-Turn Atomic Commit (`heart/engine.py`)
+- Every turn commits `heart_state.json` atomically: write to a temp
+  file, `fsync`, then `os.replace`, so mood, energy, drives, and
+  `user_state` persist consistently with no torn writes. The last-good
+  `.bak` copy behaviour is unchanged.
+
+### Snapshot Backup & Cold-Start Auto-Restore (`state_backup.py`, `heart/engine.py`, `config.py`)
+- New `state_backup` helper snapshots `heart_state.json`, the memory
+  database (via the SQLite backup API), and `mood_history.jsonl` into
+  timestamped snapshot folders with a `latest.json` pointer. The target
+  directory can be local, a synced cloud-drive folder, or a mock
+  directory in tests.
+- Optional env configuration: `COGNITIVE_BACKUP_ENABLED`,
+  `COGNITIVE_BACKUP_DIR`, `COGNITIVE_BACKUP_INTERVAL_TURNS` (default
+  20), and `COGNITIVE_STATE_DIR`. Without configuration, periodic
+  backup stays off and everything is safe offline.
+- Periodic snapshots run debounced in a background thread from
+  `HeartEngine.step()` and never block the main response.
+- Cold-start restore: when `HeartEngine` starts and local state is
+  missing or empty (fresh machine/VM), it first tries to restore the
+  newest snapshot before falling back to default state. Restore is a
+  no-op when local state already exists.
+
+### Long-Term Memory Consolidation (`memory/consolidation.py`, `config.py`)
+- Consolidation now ranks episodes by combined emotional weight
+  (0.6 x importance + 0.4 x somatic arousal) and promotes up to 12 per
+  sleep cycle into semantic memory; strongly emotional episodes become
+  `milestone` facts, the rest `reflection_schema` insights.
+- Decay and pruning no longer touch episodes with high somatic arousal
+  (`>= 0.70`), so emotionally weighted memories are preserved even at
+  low importance. Stats now report `consolidated_milestones` and
+  `preserved_high_emotion_episodes`.
+
+### Fatigue & Sadness Chat-Pattern Detection (`heart/layers/l4_appraisal.py`, `schemas.py`, `heart/engine.py`)
+- `UserState` gains persistent `fatigue`, `sadness`, a
+  `message_length_baseline` (EMA of the user's own message length), and
+  `pattern_turns`. Old state files load with safe defaults.
+- `detect_user_patterns()` combines message-length shrink versus the
+  user's baseline, passive/low-energy tone, punctuation and fragmented
+  sentences, late-night interaction, and subtle emotional cues — not
+  only explicit keywords. Estimates rise faster than they fall and
+  recover during warm conversation.
+- `tone_instruction` reflects high fatigue/sadness warmly and
+  supportively (gentle tone, do not burden, offer rest, listen first).
+
+### Daily Mood History Log (`mood_history.py`, `heart/engine.py`, `mcp_server.py`)
+- Each turn appends one compact JSON line to `mood_history.jsonl` in
+  the state directory: timestamp, PAD, the five neurochemicals,
+  emotional nuance, energy, compact `user_state`, and the main trigger.
+- `read_mood_history()` and `daily_mood_summary()` provide day-to-day
+  trend summaries (mean PAD/energy, dominant nuance, pleasure delta
+  versus the previous recorded day).
+- `cognitive_get_status` exposes a light `v072` block with the 7-day
+  mood summary, backup configuration status, and current
+  fatigue/sadness estimates.
+
+### Tests
+- New suite `tests/test_v072_continuity_and_patterns.py` (14 tests):
+  atomic per-turn commit, snapshot backup trigger and cold-start
+  restore with a local mock remote directory, long-term consolidation
+  preservation/promotion, fatigue/sadness pattern detection, and
+  mood-history write/read/daily-summary. Version pins in older suites
+  updated to `0.7.2`.
+
 ## [0.7.0] - 2026-12-09
 
 Release **v0.7.0** — penghapusan filter internal, energi diferensial, `COGNITIVE_INTENSITY_MODE`, negativity bias, jembatan Heart ↔ Memory, Theory of Mind, dan Psychological Drives. Tetap mempertahankan arsitektur 3 pilar (`memory`, `heart`, `conscious`), kontrak 5 tool MCP, dan kompatibilitas penuh dengan `heart_state.json` v0.6.x (field lama diabaikan dengan aman, tanpa migrasi).

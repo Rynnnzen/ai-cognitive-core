@@ -22,7 +22,12 @@ Three pillars, one per top-level package:
   sleep-cycle consolidation.
 
 State lives in `~/.ai_cognitive_state/` (`heart_state.json`,
-`cognitive_memory.db`, `sync_meta.json`) and can sync to Google Drive.
+`cognitive_memory.db`, `mood_history.jsonl`, `sync_meta.json`) and can
+sync to Google Drive. Since v0.7.2 the heart state is committed
+atomically every turn, snapshot backups can be enabled with
+`COGNITIVE_BACKUP_ENABLED` / `COGNITIVE_BACKUP_DIR` /
+`COGNITIVE_BACKUP_INTERVAL_TURNS`, and a fresh machine auto-restores
+the newest snapshot on cold start.
 Workspace Markdown files (`MEMORY.md`, daily notes, goals) are backed up
 incrementally to Drive.
 
@@ -82,6 +87,25 @@ Requires Python >= 3.10. Optional extras: Google Drive sync needs the
 `google-api-python-client` family (included in dependencies); the
 dashboard needs `fastapi` and `uvicorn` (included in dependencies).
 
+## What's new in v0.7.2 — State Continuity & Pattern Detection
+
+- **Atomic per-turn commit:** `heart_state.json` is written via temp
+  file + `fsync` + `os.replace` every turn.
+- **Snapshot backup & cold-start restore:** periodic debounced
+  snapshots of state, memory DB, and mood log to a configurable
+  directory (local or synced cloud folder); a fresh machine restores
+  the newest snapshot before falling back to default state.
+- **Long-term consolidation:** sleep consolidation promotes episodes by
+  combined importance + somatic arousal into semantic/milestone memory
+  and preserves high-arousal episodes from decay and pruning.
+- **Fatigue & sadness patterns:** `user_state` estimates fatigue and
+  sadness from chat patterns across turns (message-length shrink vs
+  the user's own baseline, passive tone, fragmented punctuation,
+  late-night interaction, subtle cues) and reflects them warmly in
+  `tone_instruction`.
+- **Daily mood log:** append-only `mood_history.jsonl` per turn with a
+  daily trend summary helper, exposed lightly in `cognitive_get_status`.
+
 ## What's new in v0.7.0 — Cognitive Expansion
 
 - **Internal filter removed:** the module is purely an emotion/cognitive
@@ -110,9 +134,9 @@ dashboard needs `fastapi` and `uvicorn` (included in dependencies).
 ## Tests
 
 ```bash
-HOME=/tmp/test_v070 PYTHONPATH=src python3 -m unittest discover -s tests -v
+HOME=/tmp/test_v072 PYTHONPATH=src python3 -m unittest discover -s tests -v
 ```
 
 ## Version
 
-Current version: **0.7.0** (see `CHANGELOG.md`).
+Current version: **0.7.2** (see `CHANGELOG.md`).

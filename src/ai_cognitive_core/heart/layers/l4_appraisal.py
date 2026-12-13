@@ -243,6 +243,126 @@ def appraisal_to_pad_delta(appraisal: StimulusAppraisal, friction_streak: int = 
     d_d = 0.45 * (appraisal.coping_potential - 0.5) - (0.25 if "autonomy" in appraisal.threatened_needs else 0.0)
     return PADVector(P=d_p, A=d_a, D=d_d).clamp()
 
+# v0.7.2: isyarat halus kelelahan/kesedihan — bukan kata kunci eksplisit
+# saja, melainkan pola gaya pesan lintas giliran.
+FATIGUE_SUBTLE_CUES = {
+    "nguap", "menguap", "mata berat", "badan remuk", "pengen rebahan",
+    "ingin rebahan", "rebahan", "tidur aja", "istirahat dulu", "kliyengan",
+    "kepala berat", "badan pegal", "kurang tidur", "begadang", "melek",
+}
+SADNESS_SUBTLE_CUES = {
+    "gapapa", "nggak apa", "gak apa", "biasa aja", "ya gitu", "gitu aja",
+    "entahlah", "entah", "hmm", "huh", "fyuh", "capek hati", "pengen nangis",
+    "ingin menangis", "nangis", "menangis", "sedih", "kecewa", "hampa",
+    "kosong", "sendiri", "kesepian", "nggak semangat", "gak semangat",
+    "tidak semangat", "malas ngapa", "males ngapa",
+}
+
+
+def detect_user_patterns(
+    prev: UserState,
+    user_text: str,
+    appraisal: StimulusAppraisal,
+    local_hour: int | None = None,
+) -> dict:
+    """v0.7.2: sinyal pola chat satu giliran untuk fatigue/sadness.
+
+    Menggabungkan perubahan panjang pesan terhadap baseline pengguna,
+    nada pasif/energi rendah, tanda baca & kalimat terputus, interaksi
+    larut malam, dan isyarat emosional halus. Mengembalikan skor sinyal
+    0.0..1.0 per dimensi plus rincian pemicunya (untuk tes/diagnostik).
+    """
+    stripped = (user_text or "").strip()
+    lower = stripped.lower()
+    words = set(lower.split())
+    length = len(stripped)
+    baseline = float(getattr(prev, "message_length_baseline", 0.0) or 0.0)
+    pattern_turns = int(getattr(prev, "pattern_turns", 0) or 0)
+
+    signals = []
+
+    # 1) Panjang pesan menyusut jauh dari baseline pengguna sendiri.
+    length_ratio = (length / baseline) if baseline >= 20 and pattern_turns >= 3 else None
+    shrink = 0.0
+    if length_ratio is not None and length_ratio < 0.45:
+        shrink = min(1.0, (0.45 - length_ratio) / 0.45 + 0.35)
+        signals.append("message_shrink")
+    elif length <= 4:
+        shrink = 0.35
+        signals.append("very_short")
+
+    # 2) Nada pasif / energi rendah: gaya kering/dingin, tanpa seru/tanya.
+    passive = 0.0
+    if appraisal.texting_style_detected in {"dry_short", "cold_passive_aggressive"}:
+        passive += 0.45
+        signals.append("passive_style")
+    if length > 0 and "!" not in stripped and "?" not in stripped and length <= 30:
+        passive += 0.15
+    if any(cue in lower for cue in PASSIVE_AGGRESSIVE_CUES):
+        passive += 0.25
+        signals.append("passive_cue")
+    passive = min(1.0, passive)
+
+    # 3) Tanda baca / kalimat terputus: elipsis, fragmen pendek beruntun.
+    fragmented = 0.0
+    if "..." in stripped or stripped.endswith(".."):
+        fragmented += 0.35
+        signals.append("trailing_off")
+    fragments = [f.strip() for f in re.split(r"[.!?\n]", stripped) if f.strip()]
+    if len(fragments) >= 3 and all(len(f.split()) <= 3 for f in fragments):
+        fragmented += 0.35
+        signals.append("short_fragments")
+    if stripped and stripped[-1] not in ".!?…" and len(stripped.split()) <= 3:
+        fragmented += 0.15
+    fragmented = min(1.0, fragmented)
+
+    # 4) Interaksi larut malam.
+    late_night = local_hour is not None and (local_hour >= 23 or local_hour < 5)
+    if late_night:
+        signals.append("late_night")
+
+    # 5) Isyarat halus + kata kunci lelah yang sudah ada.
+    tired = bool(words.intersection(set(getattr(config, "USER_STATE_TIRED_KEYWORDS", ()))))
+    fatigue_cues = _count_cue_hits(lower, words, FATIGUE_SUBTLE_CUES)
+    sadness_cues = _count_cue_hits(lower, words, SADNESS_SUBTLE_CUES)
+    if tired or fatigue_cues:
+        signals.append("fatigue_cue")
+    if sadness_cues:
+        signals.append("sadness_cue")
+
+    expressive = appraisal.goal_conduciveness > 0.30 or (
+        appraisal.texting_style_detected == "expressive_affectionate" and length > 10
+    )
+
+    fatigue_signal = (
+        0.35 * shrink
+        + 0.25 * passive
+        + 0.15 * fragmented
+        + (0.20 if late_night else 0.0)
+        + (0.45 if tired else 0.0)
+        + 0.25 * min(2, fatigue_cues)
+    )
+    sadness_signal = (
+        0.25 * shrink
+        + 0.30 * passive
+        + 0.25 * fragmented
+        + 0.30 * min(2, sadness_cues)
+        + (0.20 if appraisal.goal_conduciveness < -0.15 else 0.0)
+    )
+    if expressive:
+        fatigue_signal *= 0.4
+        sadness_signal *= 0.4
+
+    return {
+        "fatigue_signal": round(max(0.0, min(1.0, fatigue_signal)), 4),
+        "sadness_signal": round(max(0.0, min(1.0, sadness_signal)), 4),
+        "length": length,
+        "length_ratio": round(length_ratio, 4) if length_ratio is not None else None,
+        "late_night": late_night,
+        "signals": signals,
+    }
+
+
 def update_user_state(
     prev: UserState,
     user_text: str,
@@ -303,9 +423,58 @@ def update_user_state(
     else:
         mood_trend = "steady"
 
+    # v0.7.2: fatigue/sadness dari pola chat lintas giliran. Estimasi
+    # bergerak menuju sinyal giliran ini; sinyal lemah (< 0.15) menarik
+    # estimasi turun perlahan agar pulih saat obrolan kembali hangat.
+    patterns = detect_user_patterns(prev, user_text, appraisal, local_hour=local_hour)
+    prev_fatigue = float(getattr(prev, "fatigue", 0.0) or 0.0)
+    prev_sadness = float(getattr(prev, "sadness", 0.0) or 0.0)
+    # Naik lebih cepat daripada turun: pola capek/sedih yang konsisten
+    # beberapa giliran harus terasa, pemulihan berjalan lebih lambat.
+    fatigue_rate = 0.35 if patterns["fatigue_signal"] > prev_fatigue else smooth
+    sadness_rate = 0.35 if patterns["sadness_signal"] > prev_sadness else smooth
+    fatigue = prev_fatigue + fatigue_rate * (patterns["fatigue_signal"] - prev_fatigue)
+    sadness = prev_sadness + sadness_rate * (patterns["sadness_signal"] - prev_sadness)
+    if patterns["fatigue_signal"] >= 0.55:
+        fatigue = max(fatigue, prev_fatigue + 0.08)
+    if patterns["sadness_signal"] >= 0.55:
+        sadness = max(sadness, prev_sadness + 0.08)
+
+    # Baseline panjang pesan (EMA) — hanya dari pesan non-kosong.
+    prev_baseline = float(getattr(prev, "message_length_baseline", 0.0) or 0.0)
+    prev_turns = int(getattr(prev, "pattern_turns", 0) or 0)
+    alpha = float(getattr(config, "USER_STATE_BASELINE_ALPHA", 0.15))
+    if stripped:
+        # Baseline asimetris: pesan yang menyusut jauh hanya menarik
+        # baseline turun perlahan, agar penyusutan tetap terdeteksi
+        # sebagai perubahan pola selama beberapa giliran.
+        effective_alpha = alpha
+        if prev_baseline >= 20 and len(stripped) < 0.45 * prev_baseline:
+            effective_alpha = alpha * 0.3
+        baseline = (
+            float(len(stripped))
+            if prev_baseline <= 0
+            else prev_baseline + effective_alpha * (len(stripped) - prev_baseline)
+        )
+        pattern_turns = prev_turns + 1
+    else:
+        baseline = prev_baseline
+        pattern_turns = prev_turns
+
+    # Kelelahan tinggi ikut menurunkan estimasi energi & mode istirahat.
+    energy = prev.energy + smooth * (target_energy - prev.energy)
+    if fatigue >= float(getattr(config, "USER_STATE_FATIGUE_HIGH", 0.55)):
+        energy = max(0.0, energy - 0.03)
+        if focus_mode == "chat":
+            focus_mode = "rest"
+
     return UserState(
-        energy=round(prev.energy + smooth * (target_energy - prev.energy), 4),
+        energy=round(max(0.0, min(1.0, energy)), 4),
         stress=round(prev.stress + smooth * (target_stress - prev.stress), 4),
         focus_mode=focus_mode,
         mood_trend=mood_trend,
+        fatigue=round(max(0.0, min(1.0, fatigue)), 4),
+        sadness=round(max(0.0, min(1.0, sadness)), 4),
+        message_length_baseline=round(baseline, 2),
+        pattern_turns=pattern_turns,
     )

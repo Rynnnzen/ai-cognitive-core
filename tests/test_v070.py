@@ -47,7 +47,7 @@ def _fresh_heart(tmp):
 
 class TestV070Version(unittest.TestCase):
     def test_version_bump(self):
-        self.assertEqual(__version__, "0.7.0")
+        self.assertEqual(__version__, "0.7.2")
 
 
 class TestV070ConscienceNoFilter(unittest.TestCase):

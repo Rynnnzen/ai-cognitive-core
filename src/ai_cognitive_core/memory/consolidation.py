@@ -22,36 +22,84 @@ def run_sleep_consolidation(db_path: str) -> dict:
     conn = sqlite3.connect(db_path)
     cur = conn.cursor()
 
+    # v0.7.2: konsolidasi jangka panjang yang lebih kuat — episode lama
+    # diringkas menjadi memori semantik/milestone berdasarkan bobot
+    # gabungan kepentingan + arousal somatic, bukan kepentingan saja.
+    # Episode beremosi kuat (arousal tinggi) ikut terpromosi dan
+    # dipertahankan dari decay/pruning di bawah.
+    promote_min = float(getattr(config, "CONSOLIDATION_PROMOTE_IMPORTANCE_MIN", 0.55))
+    preserve_arousal = float(getattr(config, "CONSOLIDATION_PRESERVE_AROUSAL_MIN", 0.70))
+    max_promoted = int(getattr(config, "CONSOLIDATION_MAX_PROMOTED", 12))
     cur.execute(
         """
-        SELECT node_id, summary, importance_score, access_count, entities_json
+        SELECT node_id, summary, importance_score, access_count, entities_json,
+               COALESCE(arousal_weight, 0.0)
         FROM episodic_nodes
-        WHERE importance_score >= 0.65
-        ORDER BY importance_score DESC
-        LIMIT 5
-        """
+        WHERE importance_score >= ? OR COALESCE(arousal_weight, 0.0) >= ?
+        ORDER BY (0.6 * importance_score + 0.4 * COALESCE(arousal_weight, 0.0)) DESC,
+                 timestamp_utc ASC
+        LIMIT ?
+        """,
+        (promote_min, preserve_arousal, max_promoted),
     )
     high_episodes = cur.fetchall()
     promoted_facts = 0
+    milestone_facts = 0
     promoted_summaries = []
-    for node_id, summary, imp, acc, entities_json in high_episodes:
+    for node_id, summary, imp, acc, entities_json, arousal in high_episodes:
+        is_milestone = (
+            arousal >= float(getattr(config, "CONSOLIDATION_MILESTONE_AROUSAL_MIN", 0.80))
+            or imp >= float(getattr(config, "CONSOLIDATION_MILESTONE_IMPORTANCE_MIN", 0.85))
+        )
+        category = "milestone" if is_milestone else "reflection_schema"
+        predicate = "milestone_memory" if is_milestone else "consolidated_insight"
         fact_id = f"refl_{node_id[:8]}"
         cur.execute(
             """
             INSERT OR REPLACE INTO semantic_facts
             (fact_id, category, subject, predicate, object_val, confidence,
              updated_utc, source, inference_status)
-            VALUES (?, 'reflection_schema', 'self_experience', 'consolidated_insight', ?, ?, ?, ?, 'inferred')
+            VALUES (?, ?, 'self_experience', ?, ?, ?, ?, ?, 'inferred')
             """,
-            (fact_id, summary[:240], min(0.95, imp + 0.1), utc_now_iso(), f"episode:{node_id}"),
+            (
+                fact_id,
+                category,
+                predicate,
+                summary[:240],
+                min(0.97, 0.6 * imp + 0.4 * arousal + 0.15),
+                utc_now_iso(),
+                f"episode:{node_id}",
+            ),
         )
         cur.execute("UPDATE episodic_nodes SET stability_status = 'STABLE' WHERE node_id = ?", (node_id,))
         promoted_facts += 1
+        if is_milestone:
+            milestone_facts += 1
         promoted_summaries.append(summary[:200])
 
-    cur.execute("UPDATE episodic_nodes SET importance_score = importance_score * 0.92 WHERE access_count <= 1 AND importance_score < 0.35")
-    cur.execute("DELETE FROM episodic_nodes WHERE importance_score < 0.12 AND access_count <= 1")
+    # Decay & pruning TIDAK menyentuh episode beremosi/somatic kuat.
+    cur.execute(
+        """
+        UPDATE episodic_nodes SET importance_score = importance_score * 0.92
+        WHERE access_count <= 1 AND importance_score < 0.35
+          AND COALESCE(arousal_weight, 0.0) < ?
+        """,
+        (preserve_arousal,),
+    )
+    cur.execute(
+        """
+        DELETE FROM episodic_nodes
+        WHERE importance_score < 0.12 AND access_count <= 1
+          AND COALESCE(arousal_weight, 0.0) < ?
+        """,
+        (preserve_arousal,),
+    )
     pruned = cur.rowcount
+    cur.execute(
+        "SELECT COUNT(*) FROM episodic_nodes WHERE COALESCE(arousal_weight, 0.0) >= ?",
+        (preserve_arousal,),
+    )
+    preserved_high_emotion = cur.fetchone()[0]
 
     # v0.5.1 (M1): batasi energy_telemetry ke 2000 baris terbaru agar tidak
     # tumbuh tanpa batas (sebelumnya tidak ada pruning sama sekali).
@@ -101,6 +149,8 @@ def run_sleep_consolidation(db_path: str) -> dict:
     return {
         "replayed_high_priority_episodes": len(high_episodes),
         "promoted_semantic_reflections": promoted_facts,
+        "consolidated_milestones": milestone_facts,
+        "preserved_high_emotion_episodes": preserved_high_emotion,
         "promoted_summaries": promoted_summaries,
         "pruned_trivial_episodes": pruned,
         "telemetry_pruned": telemetry_pruned,
