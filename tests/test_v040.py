@@ -641,7 +641,7 @@ class TestMCPContractAndFlow(unittest.TestCase):
         self.assertTrue(sl["sleep_energy_status"]["is_resting"])
 
         # 5. Status: hitungan v0.4.0 ada, tanpa isi pribadi.
-        st = json.loads(ms.cognitive_get_status())
+        st = json.loads(ms.cognitive_get_status(detail_level="full"))  # v0.7.3
         self.assertIn("v040", st)
         self.assertEqual(st["v040"]["counts"]["pending_curiosity_questions"], 0)  # sudah asked
         self.assertEqual(st["v040"]["counts"]["pending_reminder_intents"], 0)  # sudah completed
@@ -720,6 +720,9 @@ class TestMCPSubprocessSmoke(unittest.TestCase):
                 "cognitive_perceive_and_think", "cognitive_commit_turn",
                 "cognitive_sleep_cycle", "cognitive_get_status",
                 "cognitive_configure_persona",
+                # v0.7.3: three new tools.
+                "cognitive_get_mood_history", "cognitive_sync_state",
+                "cognitive_consolidate_memory",
             })
 
             perc = rpc_call({"jsonrpc": "2.0", "id": 3, "method": "tools/call",
@@ -739,7 +742,7 @@ class TestMCPSubprocessSmoke(unittest.TestCase):
             self.assertEqual(comm_json["status"], "committed")
 
             stat = rpc_call({"jsonrpc": "2.0", "id": 5, "method": "tools/call",
-                             "params": {"name": "cognitive_get_status", "arguments": {}}})
+                             "params": {"name": "cognitive_get_status", "arguments": {"detail_level": "full"}}})  # v0.7.3
             stat_json = json.loads(stat["result"]["content"][0]["text"])
             self.assertIn("v040", stat_json)
 

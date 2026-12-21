@@ -47,7 +47,7 @@ def _fresh_heart(tmp):
 
 class TestV070Version(unittest.TestCase):
     def test_version_bump(self):
-        self.assertEqual(__version__, "0.7.2")
+        self.assertEqual(__version__, "0.7.3")
 
 
 class TestV070ConscienceNoFilter(unittest.TestCase):
@@ -267,7 +267,7 @@ class TestV070LateNightRelief(unittest.TestCase):
         heart.state.neuro.oxytocin = 0.90
         heart.state.neuro.cortisol = 0.10
         heart.state.neuro.dopamine = 0.90
-        heart.state.neuro.energy = 0.85
+        heart.state.neuro.energy = 0.25  # <= 0.30: circadian gate active
         return heart
 
     def test_late_night_penalty_halved_when_social_high(self):
@@ -286,7 +286,7 @@ class TestV070LateNightRelief(unittest.TestCase):
                 heart.state.neuro.oxytocin = 0.10
                 heart.state.neuro.cortisol = 0.10
                 heart.state.neuro.dopamine = 0.10
-                heart.state.neuro.energy = 0.85
+                heart.state.neuro.energy = 0.25  # <= 0.30: circadian gate active
                 heart.state.pad_current = PADVector(P=0.3, A=0.0, D=0.2)
                 heart.step("sayang, masih bangun? kangen kamu")
                 a_plain = heart.state.pad_current.A

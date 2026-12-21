@@ -44,7 +44,14 @@ class DriveSyncBridge:
         device_id: Optional[str] = None,
         pull_cooldown_sec: float = 60.0,
     ):
-        default_dir = Path.home() / ".ai_cognitive_state"
+        # v0.7.3: hormati COGNITIVE_STATE_DIR (sama seperti state_backup
+        # dan HeartEngine) sebelum fallback ke folder bawaan di home.
+        _env_state_dir = os.environ.get("COGNITIVE_STATE_DIR")
+        default_dir = (
+            Path(_env_state_dir).expanduser()
+            if _env_state_dir
+            else Path.home() / ".ai_cognitive_state"
+        )
         try:
             default_dir.mkdir(parents=True, exist_ok=True)
         except PermissionError:
@@ -58,6 +65,9 @@ class DriveSyncBridge:
         self.meta_path = self.local_dir / "sync_meta.json"
         self.heart_path = self.local_dir / "heart_state.json"
         self.db_path = self.local_dir / "cognitive_memory.db"
+        # v0.7.3: riwayat mood ikut disinkronkan agar tidak hilang
+        # saat migrasi VM/mesin.
+        self.mood_history_path = self.local_dir / "mood_history.jsonl"
         self.md_hashes_path = self.local_dir / "md_backup_hashes.json"
         self.token_path = Path(os.environ.get("GDRIVE_TOKEN_PATH", str(self.local_dir / "token.json")))
         self.client_secret_path = Path(os.environ.get("GDRIVE_CLIENT_SECRET_PATH", str(self.local_dir / "client_secret.json")))
@@ -79,7 +89,7 @@ class DriveSyncBridge:
     @staticmethod
     def _ensure_ca_bundle() -> None:
         """Pastikan sertifikat SSL CA bundle terarah dengan benar di lingkungan proxy/cloud."""
-        for env_key in ("SSL_CERT_FILE", "REQUESTS_CA_BUNDLE", " HTTPLIB2_CA_CERTS"):
+        for env_key in ("SSL_CERT_FILE", "REQUESTS_CA_BUNDLE", "HTTPLIB2_CA_CERTS"):
             val = os.environ.get(env_key.strip())
             if val and not os.path.exists(val):
                 for fallback in ("/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt"):
@@ -281,6 +291,7 @@ class DriveSyncBridge:
                     for fname, target_path in [
                         ("heart_state.json", self.heart_path),
                         ("cognitive_memory.db", self.db_path),
+                        ("mood_history.jsonl", self.mood_history_path),
                     ]:
                         fid = self._find_remote_file_id(fname, folder_id)
                         if fid:
@@ -316,6 +327,7 @@ class DriveSyncBridge:
             "checksums": {
                 "heart_state.json": self._sha256_file(self.heart_path),
                 "cognitive_memory.db": self._sha256_file(self.db_path),
+                "mood_history.jsonl": self._sha256_file(self.mood_history_path),
             },
         }
         self.meta_path.write_text(json.dumps(meta_payload, indent=2), encoding="utf-8")
@@ -348,6 +360,11 @@ class DriveSyncBridge:
                     if not folder_id:
                         return False
                     self._upload_file(self.heart_path, folder_id, mime_type="application/json")
+                    if self.mood_history_path.exists():
+                        self._upload_file(
+                            self.mood_history_path, folder_id,
+                            mime_type="application/x-ndjson",
+                        )
                     if include_memory_db and self.db_path.exists():
                         self._upload_file(self.db_path, folder_id, mime_type="application/x-sqlite3")
                     # v0.5.1 (P2): stempel sync hanya ditulis setelah upload

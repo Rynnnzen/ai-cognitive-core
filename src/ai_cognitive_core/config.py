@@ -138,6 +138,7 @@ CIRCADIAN_MORNING_END = 11
 CIRCADIAN_DAYTIME_END = 18          # v0.5.1 (M6): 11:00 - 17:59 = daytime; 18:00 - 22:59 = evening
 CIRCADIAN_LATE_NIGHT_DRAIN_MULT = 1.30
 CIRCADIAN_MORNING_RECHARGE_BONUS = 1.15
+CIRCADIAN_ENERGY_THRESHOLD = 0.30   # Efek late_night hanya aktif saat energi <= 0.30
 
 ENABLE_IDLE_HEARTBEAT = True
 QUIET_HOURS_START = 23              # Jam tenang proaktif: 23:00 - 06:59
@@ -266,6 +267,12 @@ LATE_NIGHT_HIGH_MODE_PLEASURE_BOOST = 0.05
 # Prioritas nada hangat/dekat di tone_instruction saat LUST tinggi.
 WARM_CLOSE_LUST_MIN = 0.80
 
+# Baseline warmth & anti-dry-text di deep_bond / social_need tinggi.
+DEEP_BOND_TRUST_MIN = 0.85
+DEEP_BOND_WARMTH_P_MIN = -0.15
+DEEP_BOND_SOCIAL_NEED_MIN = 0.70
+DEEP_BOND_NOVELTY_NEED_MIN = 0.70
+
 # Negativity bias & friction streak (l4_appraisal.py, l3_mood_space.py).
 FRICTION_PLEASURE_PENALTY_STEP = 0.15   # pengali penalti P per friksi beruntun
 FRICTION_PLEASURE_PENALTY_MAX_STREAK = 4
@@ -355,3 +362,18 @@ CONSOLIDATION_PROMOTE_IMPORTANCE_MIN = 0.55
 CONSOLIDATION_PRESERVE_AROUSAL_MIN = 0.70
 CONSOLIDATION_MILESTONE_AROUSAL_MIN = 0.80
 CONSOLIDATION_MILESTONE_IMPORTANCE_MIN = 0.85
+
+# ---------------------------------------------------------------------------
+# Parameter v0.7.3 - stabilitas state, sinkronisasi, lapisan MCP
+# ---------------------------------------------------------------------------
+# Pemulihan estimasi energi user (l4_appraisal.update_user_state): jeda
+# antar-interaksi memulihkan energi menuju baseline sehat; lantai adaptif
+# mencegah estimasi bocor permanen mendekati nol.
+USER_STATE_ENERGY_BASELINE = 0.78       # target pemulihan istirahat (0.70-0.85)
+USER_STATE_ENERGY_FLOOR = 0.15          # lantai adaptif estimasi energi user
+USER_STATE_ENERGY_RECOVERY_TAU_HOURS = 3.0   # konstanta waktu pemulihan jeda
+USER_STATE_ENERGY_CASUAL_PULL = 0.06    # tarikan baseline saat obrolan santai
+# novelty_need (l6_relational): mulai turun pada novelty moderat, naik
+# lebih halus saat monoton agar tidak terkunci di 1.0.
+DRIVE_NOVELTY_DROP_MIN = 0.20
+DRIVE_NOVELTY_MODERATE_DROP = 0.05

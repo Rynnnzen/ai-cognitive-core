@@ -1,5 +1,81 @@
 # Changelog — ai_cognitive_core
 
+## [0.7.3] - 2026-12-22
+
+Release **v0.7.3** — MCP upgrade, async sync, and state stability:
+state/appraisal bug fixes, Drive sync and cross-machine cold-start
+hardening, and a richer MCP layer. No dashboard UI changes, no new
+rendering/avatar features, and no internal moderation filters. All
+existing MCP tools and parameters stay backward compatible, and the
+locally tested BaselineWarmth anti-dry-text tone rule plus the
+Circadian Energy Gate (`energy <= 0.30`) are preserved.
+
+### State & Appraisal Fixes (`heart/layers/l4_appraisal.py`, `heart/layers/l6_relational.py`, `heart/engine.py`)
+- `user_state.energy` no longer leaks permanently toward zero:
+  `elapsed_seconds` now restores the estimate toward a healthy
+  baseline (0.70–0.85, default 0.78) in proportion to the gap between
+  interactions, casual conversation outside late-night hours applies a
+  light baseline pull, and an adaptive floor (>= 0.15, relaxed only
+  under repeated explicit fatigue signals) prevents permanent drain.
+  `focus_mode` returns to `"chat"` when the topic turns casual again.
+- `novelty_need` no longer locks at 1.0: it starts decreasing at
+  moderate novelty (`>= 0.20`) or on topic/question/entity variation,
+  and its monotonous rise is halved and slows near the ceiling.
+- No more double-step/double-logging in one turn: when perceive has
+  already stepped the heart, `cognitive_commit_turn` with an explicit
+  appraisal now calls the new `HeartEngine.refine_last_appraisal()`,
+  which recomputes the same turn from the pre-step snapshot and
+  atomically replaces the last `mood_history.jsonl` entry instead of
+  incrementing `total_turns`/`pattern_turns`/drives/trust twice.
+
+### Drive Sync & Cold-Start (`drive_bridge.py`, `state_backup.py`, `mcp_server.py`, `memory/manager.py`)
+- `mood_history.jsonl` is now tracked in `sync_meta.json` checksums,
+  uploaded on `push_state()`, and downloaded on `pull_if_newer()`, so
+  daily mood history survives machine migration.
+- `DriveSyncBridge` honours `COGNITIVE_STATE_DIR` before falling back
+  to `~/.ai_cognitive_state`, consistent with `state_backup.py`.
+- Cold-start order fixed: on a fresh machine (local state missing or
+  empty) the MCP server pulls/restores remote state **before**
+  `HeartEngine` creates an empty default. After any pull/restore,
+  both `heart.state` and the memory instance (working memory,
+  last-node pointer, SQLite schema) are reloaded so RAM caches never
+  go stale (`HeartEngine.reload_state()`,
+  `MemoryManager.reload_from_disk()`).
+- Fixed the `" HTTPLIB2_CA_CERTS"` env-var typo in `drive_bridge.py`.
+
+### MCP Layer Upgrade (`mcp_server.py`, `conscious/cycle.py`)
+- Routine `cognitive_commit_turn` Drive push is now non-blocking
+  (`async_mode=True`); synchronous push is kept for the sleep cycle,
+  manual sync, and critical-energy/shutdown conditions.
+- `cognitive_get_status(detail_level="compact"|"full")`: compact
+  (default, token-light) returns version, energy, PAD, emotional
+  nuance, relationship (trust/stage), circadian
+  (phase/active/energy_threshold), drives, user_state, and the raw
+  active `tone_instruction` + `bubble_style`; full returns the
+  complete diagnostic snapshot (neurochemistry, PAD, primary
+  affects, drives, user_state, circadian, v040/v050/v060/v072
+  blocks) plus the same raw directive fields.
+- Three new MCP tools: `cognitive_get_mood_history(days, limit)`,
+  `cognitive_sync_state(action)` (`status|push|pull|snapshot|restore`,
+  offline-safe), and `cognitive_consolidate_memory()` (long-term
+  consolidation without entering resting mode).
+- Read-only MCP resources: `cognitive://state/current` (compact
+  status JSON) and `cognitive://mood/daily` (7-day mood trend JSON).
+- `_FallbackMCP` now generates `inputSchema` (properties/required/
+  JSON types) from `inspect.signature` and type hints, ignores
+  JSON-RPC notifications without `id`, returns tool failures with
+  `"isError": true`, and serves `resources/list` + `resources/read`.
+- `cycle.py` computes the heuristic appraisal once per cycle and
+  reuses it; the perceive `circadian` block now includes `active`
+  and `energy_threshold`, consistent with `cognitive_get_status`.
+
+### Tests
+- New `tests/test_v073_mcp_and_stability.py` covers energy recovery,
+  novelty_need unlock, single-step refine, Drive sync metadata and
+  state-dir handling, cold-start pull/reload, async commit push,
+  compact/full status, the three new tools, MCP resources, and the
+  fallback server schema/notification/error behaviour.
+
 ## [0.7.2] - 2026-12-13
 
 Release **v0.7.2** — state continuity across turns and machines: atomic

@@ -48,7 +48,7 @@ class TestV050Expansions(unittest.TestCase):
         self.assertEqual(get_circadian_phase(8), "morning")
         self.assertEqual(get_circadian_phase(14), "daytime")
 
-        neuro = NeuroState(energy=0.80)
+        neuro = NeuroState(energy=0.25)  # <= 0.30: circadian gate active (v0.7.3)
         app = StimulusAppraisal(novelty=0.2, goal_conduciveness=0.1)
         day_out = update_neurochemistry(neuro, app, drain_energy=True, local_hour=14)
         night_out = update_neurochemistry(neuro, app, drain_energy=True, local_hour=2)

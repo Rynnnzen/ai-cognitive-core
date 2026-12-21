@@ -150,10 +150,26 @@ def apply_hedonic_elasticity(pad: PADVector, pad_baseline: PADVector, high_pleas
     return PADVector(P=new_p, A=pad.A, D=pad.D).clamp(), streak
 
 
+def is_neutral_or_positive_mood(pad: PADVector) -> bool:
+    """True saat mood sedang netral atau positif (P >= DEEP_BOND_WARMTH_P_MIN)."""
+    neg_p = float(getattr(config, "DEEP_BOND_WARMTH_P_MIN", getattr(config, "NEGATIVE_NUANCE_P_THRESHOLD", -0.15)))
+    return pad.P >= neg_p
+
+
+def should_allow_terse_tone(pad: PADVector, energy: float) -> bool:
+    """Hanya izinkan nada irit kata/dingin saat mood memang negatif (P < -0.15)
+    atau energi rendah/fase ngantuk (energy <= CIRCADIAN_ENERGY_THRESHOLD).
+    """
+    neg_p = float(getattr(config, "DEEP_BOND_WARMTH_P_MIN", getattr(config, "NEGATIVE_NUANCE_P_THRESHOLD", -0.15)))
+    energy_low = float(getattr(config, "CIRCADIAN_ENERGY_THRESHOLD", 0.30))
+    return pad.P < neg_p or energy <= energy_low
+
+
 def classify_emotional_nuance(pad: PADVector, intensity: str, dominant_affect: str, energy: float, circadian_phase: str) -> str:
     """v0.6.0: sub-emosi halus dari oktan + intensitas + afek dominan.
 
-    Drowsy didahulukan: energi < 0.32, atau late_night dengan A < -0.15 —
+    Drowsy didahulukan saat energi <= CIRCADIAN_ENERGY_THRESHOLD (0.30),
+    atau late_night dengan A < -0.15 dan energi <= ambang yang sama —
     v0.7.0: TIDAK berlaku saat mood sedang negatif (P < -0.15), supaya
     nuansa negatif tidak tertimpa label Drowsy.
     Lalu per oktan (intensitas mild/moderate/intense; afek dominan PLAY/CARE
@@ -173,7 +189,13 @@ def classify_emotional_nuance(pad: PADVector, intensity: str, dominant_affect: s
       Bored/Depressed — mild: Lonely; moderate/intense: Melancholic
     """
     _neg_p = float(getattr(config, "NEGATIVE_NUANCE_P_THRESHOLD", -0.15))
-    if pad.P >= _neg_p and (energy < 0.32 or (circadian_phase == "late_night" and pad.A < -0.15)):
+    _energy_low = float(getattr(config, "CIRCADIAN_ENERGY_THRESHOLD", 0.30))
+    late_night_drowsy = (
+        circadian_phase == "late_night"
+        and pad.A < -0.15
+        and energy <= _energy_low
+    )
+    if pad.P >= _neg_p and (energy <= _energy_low or late_night_drowsy):
         return "Drowsy"
     octant = pad.octant_label()
     if octant == "Exuberant":

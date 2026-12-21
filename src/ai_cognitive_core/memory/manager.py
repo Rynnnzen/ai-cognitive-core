@@ -96,6 +96,20 @@ class MemoryManager:
         finally:
             conn2.close()
 
+    def reload_from_disk(self) -> None:
+        """Reload in-RAM memory caches from the database file (v0.7.3).
+
+        Called after a Drive pull or snapshot restore replaced
+        cognitive_memory.db, so working memory, the sensory buffer,
+        and the last-node pointer never serve stale data. Connections
+        are opened per operation, so re-running the idempotent init
+        also revalidates the schema of the restored file.
+        """
+        self.sensory = SensoryRingBuffer()
+        self.working = WorkingMemoryPager()
+        self._last_node_id = None
+        self._init_db()
+
     def _connect(self) -> sqlite3.Connection:
         return sqlite3.connect(str(self.db_path))
 

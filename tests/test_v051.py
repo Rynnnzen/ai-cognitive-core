@@ -359,7 +359,7 @@ class TestV051AuditFixes(unittest.TestCase):
 
     # --- M14: versi ---------------------------------------------------------
     def test_version_bump(self):
-        self.assertEqual(__version__, "0.7.2")
+        self.assertEqual(__version__, "0.7.3")
 
 
 class TestV051MCPTools(unittest.TestCase):
@@ -378,12 +378,12 @@ class TestV051MCPTools(unittest.TestCase):
 
     def test_p1_get_status_drive_status(self):
         ms = self.ms
-        st = json.loads(ms.cognitive_get_status())
+        st = json.loads(ms.cognitive_get_status(detail_level="full"))  # v0.7.3
         ds = st["v050"]["drive_status"]
         self.assertFalse(ds["connected"])
         self.assertIsNotNone(ds["last_init_error"])
         self.assertIn("warning", ds)
-        self.assertEqual(st["v050"]["core_version"], "0.7.2")
+        self.assertEqual(st["v050"]["core_version"], "0.7.3")
 
     def test_p5_none_defaults_keep_calibration(self):
         ms = self.ms

@@ -84,8 +84,14 @@ class CognitiveCycleRunner:
                 }
 
         # 2. Heart 7-Layer Fast Step (dengan deteksi micro-cues & jeda waktu balas)
+        # v0.7.3: appraisal heuristik dihitung SEKALI per siklus lalu
+        # dipakai ulang (step + curiosity), bukan dihitung dua kali.
+        appraisal = fast_heuristic_appraisal(
+            user_input, elapsed_seconds=elapsed_seconds
+        )
         directive: EmotionalDirective = self.heart.step(
             user_input,
+            explicit_appraisal=appraisal,
             elapsed_seconds=elapsed_seconds,
             drain_energy=drain_energy,
         )
@@ -166,9 +172,18 @@ class CognitiveCycleRunner:
             result["inside_joke_cue"] = joke
 
         local_hour = current_local_hour()
+        # v0.7.3: blok circadian konsisten dengan cognitive_get_status
+        # (active + energy_threshold, gerbang energi <= 0.30).
+        _circ_phase = get_circadian_phase(local_hour)
+        _circ_threshold = float(getattr(config, "CIRCADIAN_ENERGY_THRESHOLD", 0.30))
         result["circadian"] = {
             "local_hour": local_hour,
-            "phase": get_circadian_phase(local_hour),
+            "phase": _circ_phase,
+            "active": not (
+                _circ_phase == "late_night"
+                and self.heart.state.neuro.energy > _circ_threshold
+            ),
+            "energy_threshold": _circ_threshold,
         }
         result["relationship"] = {
             "trust_score": self.heart.state.trust_score,
@@ -176,7 +191,7 @@ class CognitiveCycleRunner:
         }
 
         # 6. v0.4.0 — konten proaktif (masing-masing MAKSIMAL 1 per perceive).
-        texting_style = fast_heuristic_appraisal(user_input).texting_style_detected
+        texting_style = appraisal.texting_style_detected  # v0.7.3: pakai ulang appraisal siklus ini
         curiosity = _safe_optional(
             lambda: self.memory.select_curiosity_prompt(
                 user_text=user_input,

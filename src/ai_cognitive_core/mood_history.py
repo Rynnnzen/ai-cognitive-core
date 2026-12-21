@@ -67,6 +67,34 @@ def append_mood_entry(state_dir: Path, entry: Dict[str, Any]) -> bool:
         return False
 
 
+def replace_last_mood_entry(state_dir: Path, entry: Dict[str, Any]) -> bool:
+    """Atomically replace the last history line (v0.7.3 appraisal refine).
+
+    Used when a turn's appraisal is refined after the entry was logged,
+    so one turn never produces two history rows. Falls back to append
+    when the log is missing or empty. Best-effort: False on failure.
+    """
+    try:
+        import os as _os
+
+        path = mood_history_path(state_dir)
+        lines = []
+        if path.exists():
+            lines = [ln for ln in path.read_text(encoding="utf-8").splitlines() if ln.strip()]
+        new_line = json.dumps(entry, ensure_ascii=False)
+        if lines:
+            lines[-1] = new_line
+        else:
+            lines = [new_line]
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        _os.replace(str(tmp), str(path))
+        return True
+    except Exception:
+        return False
+
+
 def read_mood_history(state_dir: Path, limit: Optional[int] = None) -> List[Dict[str, Any]]:
     """Read mood-history entries, oldest first. Corrupt lines are skipped."""
     path = mood_history_path(state_dir)

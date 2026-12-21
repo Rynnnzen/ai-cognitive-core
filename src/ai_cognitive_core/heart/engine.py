@@ -1,3 +1,4 @@
+import copy
 import json
 import os
 import shutil
@@ -26,7 +27,9 @@ from ai_cognitive_core.heart.layers.l3_mood_space import (
     compute_pad_trajectory,
     decay_pad_over_time,
     detect_coactivation,
+    is_neutral_or_positive_mood,
     pull_push_update,
+    should_allow_terse_tone,
 )
 from ai_cognitive_core.heart.layers.l4_appraisal import (
     appraisal_to_pad_delta,
@@ -63,6 +66,18 @@ class HeartEngine:
         self.state = self._load()
         # v0.4.0: seed frasa terakhir yang dipakai build_directive (diagnostik).
         self.last_phrase_seed: str = ""
+        # v0.7.3: snapshot pra-step giliran terakhir untuk refine appraisal
+        # tanpa double-step (lihat refine_last_appraisal).
+        self._last_step_snapshot = None
+        self._last_step_energy_after: float | None = None
+
+    def reload_state(self) -> None:
+        """Reload heart state from disk (v0.7.3, after a Drive pull or
+        snapshot restore replaced heart_state.json) so the in-RAM cache
+        never stays stale."""
+        self.state = self._load()
+        self._last_step_snapshot = None
+        self._last_step_energy_after = None
 
     def _load(self) -> HeartState:
         if self.state_path.exists():
@@ -194,7 +209,12 @@ class HeartEngine:
         explicit_appraisal: StimulusAppraisal | None = None,
         elapsed_seconds: float = 0.0,
         drain_energy: bool = True,
+        _replace_mood_entry: bool = False,
     ) -> EmotionalDirective:
+        # v0.7.3: simpan snapshot pra-step agar refine_last_appraisal bisa
+        # menghitung ulang giliran yang sama tanpa menggandakan penghitung.
+        if not _replace_mood_entry:
+            self._last_step_snapshot = copy.deepcopy(self.state)
         appraisal = explicit_appraisal or fast_heuristic_appraisal(user_text, elapsed_seconds=elapsed_seconds)
 
         local_hour = current_local_hour() if getattr(config, "ENABLE_CIRCADIAN_RHYTHM", True) else None
@@ -241,7 +261,12 @@ class HeartEngine:
         # normal -> penalti 50%; high -> bypass 100% + boost Arousal/
         # Pleasure + pelambatan tarikan ke baseline 50%.
         baseline_pull_scale = 1.0
-        if local_hour is not None and get_circadian_phase(local_hour) == "late_night":
+        circadian_threshold = float(getattr(config, "CIRCADIAN_ENERGY_THRESHOLD", 0.30))
+        if (
+            local_hour is not None
+            and get_circadian_phase(local_hour) == "late_night"
+            and self.state.neuro.energy <= circadian_threshold
+        ):
             penalty = float(getattr(config, "LATE_NIGHT_AROUSAL_PENALTY", 0.08))
             social_high = (
                 self.state.neuro.oxytocin >= float(getattr(config, "LATE_NIGHT_SOCIAL_OXYTOCIN_MIN", 0.70))
@@ -331,21 +356,58 @@ class HeartEngine:
         # berkala ter-debounce di thread latar. Keduanya best-effort dan
         # tidak memblokir respons utama.
         if getattr(config, "ENABLE_MOOD_HISTORY", True):
-            mood_history_mod.append_mood_entry(
-                self.state_path.parent,
-                mood_history_mod.build_mood_entry(
-                    self.state,
-                    emotional_nuance=directive.emotional_nuance,
-                    trigger=dominant_affect,
-                ),
+            _entry = mood_history_mod.build_mood_entry(
+                self.state,
+                emotional_nuance=directive.emotional_nuance,
+                trigger=dominant_affect,
             )
-        self._turns_since_backup += 1
+            if _replace_mood_entry:
+                # v0.7.3: refine mengganti entri giliran terakhir secara
+                # atomik, bukan menambah baris kedua untuk turn yang sama.
+                mood_history_mod.replace_last_mood_entry(self.state_path.parent, _entry)
+            else:
+                mood_history_mod.append_mood_entry(self.state_path.parent, _entry)
+        self._last_step_energy_after = self.state.neuro.energy
+        if not _replace_mood_entry:
+            self._turns_since_backup += 1
         if (
             getattr(config, "ENABLE_STATE_BACKUP", True)
             and self._turns_since_backup >= state_backup.backup_interval_turns()
         ):
             self._turns_since_backup = 0
             state_backup.maybe_backup_async(self.state_path.parent)
+        return directive
+
+    def refine_last_appraisal(
+        self, user_text: str, explicit_appraisal: StimulusAppraisal
+    ) -> EmotionalDirective:
+        """Refine the last turn with an explicit appraisal (v0.7.3).
+
+        Recomputes the same turn from the pre-step snapshot instead of
+        running a second full step, so total_turns, pattern_turns,
+        drives, and trust_score are applied exactly once and the mood
+        history keeps a single (replaced) entry for the turn. Energy
+        already drained by the first step is not refunded. Falls back
+        to a normal no-drain step when no snapshot is available (for
+        example a commit without a preceding perceive in this process).
+        """
+        if self._last_step_snapshot is None:
+            return self.step(
+                user_text, explicit_appraisal=explicit_appraisal, drain_energy=False
+            )
+        energy_after_first = self._last_step_energy_after
+        self.state = copy.deepcopy(self._last_step_snapshot)
+        directive = self.step(
+            user_text,
+            explicit_appraisal=explicit_appraisal,
+            drain_energy=False,
+            _replace_mood_entry=True,
+        )
+        if energy_after_first is not None:
+            self.state.neuro.energy = round(
+                min(self.state.neuro.energy, energy_after_first), 4
+            )
+            self.save()
         return directive
 
     def build_directive(
@@ -371,14 +433,35 @@ class HeartEngine:
         # Nilai enum bubble_style DIKUNCI kontrak eksternal — jangan diubah.
         # v0.4.0: deskripsi aturan & max_words bervariasi deterministik lewat
         # phrase bank (makna & cap tidak berubah; fallback = template asli).
+        trust_min = float(getattr(config, "DEEP_BOND_TRUST_MIN", 0.85))
+        social_min = float(getattr(config, "DEEP_BOND_SOCIAL_NEED_MIN", 0.70))
+        novelty_min = float(getattr(config, "DEEP_BOND_NOVELTY_NEED_MIN", 0.70))
+        circadian_threshold = float(getattr(config, "CIRCADIAN_ENERGY_THRESHOLD", 0.30))
+
+        is_deep_bond = (
+            self.state.relationship_stage == "deep_bond"
+            or self.state.trust_score >= trust_min
+        )
+        high_social_need = self.state.drives.social_need >= social_min
+        high_novelty_need = self.state.drives.novelty_need >= novelty_min
+        high_bond_or_social = is_deep_bond or high_social_need
+        neutral_or_positive = is_neutral_or_positive_mood(self.state.pad_current)
+        allow_terse_or_cold = should_allow_terse_tone(self.state.pad_current, eng)
+
+        # Di deep_bond, nada irit kata/dingin (dry_short_1_bubble) hanya
+        # diizinkan jika mood memang negatif (P < -0.15).
+        allow_dry_short = (not is_deep_bond) or (not neutral_or_positive)
         if (
-            self.state.active_defense == DefenseMechanism.DETACHED_PROTECTOR
-            or octant in {"Hostile", "Disdainful"}
-            or (user_texting_style in {"dry_short", "cold_passive_aggressive"} and p_val < 0.15)
+            allow_dry_short
+            and (
+                self.state.active_defense == DefenseMechanism.DETACHED_PROTECTOR
+                or octant in {"Hostile", "Disdainful"}
+                or (user_texting_style in {"dry_short", "cold_passive_aggressive"} and p_val < 0.15)
+            )
         ):
             bubble_style = "dry_short_1_bubble"
             rec_bubbles = 1
-        elif eng < 0.32:
+        elif eng <= circadian_threshold:
             bubble_style = "exhausted_sleepy_1_bubble"
             rec_bubbles = 1
         elif eng >= 0.65 and p_val >= 0.25 and a_val >= 0.20:
@@ -399,10 +482,13 @@ class HeartEngine:
         pad_magnitude, mood_intensity = 0.0, "mild"
         emotional_nuance = "Calm"
         pad_trajectory = {"dp": 0.0, "da": 0.0, "dd": 0.0, "direction": "steady"}
+        _lh = current_local_hour() if getattr(config, "ENABLE_CIRCADIAN_RHYTHM", True) else None
+        circadian_phase = get_circadian_phase(_lh) if _lh is not None else "daytime"
+        circadian_late_night_bypassed = (
+            circadian_phase == "late_night" and eng > circadian_threshold
+        )
         if pad_expansion:
             pad_magnitude, mood_intensity = compute_pad_intensity(self.state.pad_current)
-            _lh = current_local_hour() if getattr(config, "ENABLE_CIRCADIAN_RHYTHM", True) else None
-            circadian_phase = get_circadian_phase(_lh) if _lh is not None else "daytime"
             emotional_nuance = classify_emotional_nuance(
                 self.state.pad_current, mood_intensity, dominant_affect, eng, circadian_phase
             )
@@ -424,6 +510,8 @@ class HeartEngine:
             tone_parts.append(f"Nuance={emotional_nuance}")
             if pad_trajectory.get("direction") != "steady":
                 tone_parts.append(f"Trajectory={pad_trajectory['direction']}")
+        if circadian_late_night_bypassed:
+            tone_parts.append("Circadian=late_night(bypassed)")
         if secondary_affect:
             tone_parts.append(f"CoactivatedWith={secondary_affect}")
         if self.state.active_defense != DefenseMechanism.NONE:
@@ -431,13 +519,26 @@ class HeartEngine:
         if user_texting_style != "normal":
             tone_parts.append(f"UserTextingStyle={user_texting_style}")
         # v0.7.0 (tahap 2): Theory of Mind & drives ikut memengaruhi nada.
+        # Saat trust tinggi (deep_bond) atau social_need tinggi dan tidak sedang
+        # negatif/lelah, hindari instruksi irit kata/kaku dan arahkan ke nada
+        # hangat, suportif, dan menenangkan tanpa memotong ekspresivitas.
         _us = self.state.user_state
         if _us.stress >= float(getattr(config, "USER_STATE_STRESS_HIGH", 0.60)):
             tone_parts.append("UserState=lelah/stres, nada lembut & suportif")
         elif _us.energy < float(getattr(config, "USER_STATE_ENERGY_LOW", 0.40)):
-            tone_parts.append("UserState=energi rendah, jangan membebani")
+            if high_bond_or_social and not allow_terse_or_cold:
+                tone_parts.append(
+                    "UserState=energi rendah, nada hangat, suportif, dan menenangkan tanpa memotong ekspresivitas"
+                )
+            else:
+                tone_parts.append("UserState=energi rendah, jangan membebani")
         if _us.focus_mode == "work":
-            tone_parts.append("UserState=mode kerja, ringkas & to-the-point")
+            if high_bond_or_social and not allow_terse_or_cold:
+                tone_parts.append(
+                    "UserState=mode kerja, tetap hangat, suportif, dan menenangkan tanpa memotong ekspresivitas"
+                )
+            else:
+                tone_parts.append("UserState=mode kerja, ringkas & to-the-point")
         if _us.mood_trend == "cooling":
             tone_parts.append("UserState=mood menurun, hati-hati & hangat")
         # v0.7.2: pola capek/sedih lintas giliran -> nada hangat suportif.
@@ -445,10 +546,21 @@ class HeartEngine:
             tone_parts.append("UserState=terlihat capek, nada lembut, jangan membebani, tawarkan istirahat")
         if getattr(_us, "sadness", 0.0) >= float(getattr(config, "USER_STATE_SADNESS_HIGH", 0.50)):
             tone_parts.append("UserState=terlihat sedih, nada hangat & suportif, dengarkan dulu")
-        if self.state.drives.social_need >= 0.70:
+        if high_social_need:
             tone_parts.append("SocialNeed=tinggi, boleh menyapa duluan")
-        if self.state.drives.novelty_need >= 0.70:
+        if high_novelty_need:
             tone_parts.append("NoveltyNeed=tinggi, boleh tawarkan topik baru")
+        # Baseline warmth & anti-dry-text di deep_bond saat mood netral/positif
+        # dan energi sehat (> 0.30).
+        if is_deep_bond and neutral_or_positive and not allow_terse_or_cold:
+            if high_social_need or high_novelty_need:
+                tone_parts.append(
+                    "BaselineWarmth=deep_bond aktif dengan dorongan sosial/eksplorasi tinggi, tetap hangat, ekspresif, dan engaged"
+                )
+            else:
+                tone_parts.append(
+                    "BaselineWarmth=deep_bond aktif, jaga nada tetap hangat, ekspresif, dan engaged"
+                )
         if self.state.conscience.guilt > 0.3:
             guilt_fragment, _ = phrase_bank.get_guilt_fragment(seed_material)
             tone_parts.append(guilt_fragment)

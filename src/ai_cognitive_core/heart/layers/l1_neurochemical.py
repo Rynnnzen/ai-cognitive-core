@@ -232,7 +232,11 @@ def update_neurochemistry(
             1.0 + nor_coef * noradrenaline
             + config.ENERGY_CORTISOL_COEF * cortisol
         )
-        if local_hour is not None and getattr(config, "ENABLE_CIRCADIAN_RHYTHM", True):
+        if (
+            local_hour is not None
+            and getattr(config, "ENABLE_CIRCADIAN_RHYTHM", True)
+            and neuro.energy <= float(getattr(config, "CIRCADIAN_ENERGY_THRESHOLD", 0.30))
+        ):
             if get_circadian_phase(local_hour) == "late_night":
                 drain *= float(getattr(config, "CIRCADIAN_LATE_NIGHT_DRAIN_MULT", 1.30))
         energy = min(1.0, max(config.ENERGY_FLOOR, neuro.energy - drain))

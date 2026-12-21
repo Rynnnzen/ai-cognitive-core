@@ -363,6 +363,20 @@ def detect_user_patterns(
     }
 
 
+HARD_WORK_KEYWORDS = {
+    "install", "download", "upload", "riset", "bedah", "kode", "code",
+    "debug", "deploy", "server", "worker", "task", "bug", "audit",
+    "hunt", "bounty", "build", "analisa", "planner", "builder", "qa",
+    "test", "laporan", "bandingkan", "hitung",
+}
+CASUAL_CHAT_CUES = {
+    "sayang", "kangen", "rindu", "peluk", "cium", "cinta", "ngobrol",
+    "santai", "cerita", "temenin", "temani", "manja", "lucu", "gemes",
+    "istirahat", "makan", "minum", "nonton", "main", "jalan", "kabarmu",
+    "gimana", "gmna", "lagi apa", "ngapain",
+}
+
+
 def update_user_state(
     prev: UserState,
     user_text: str,
@@ -381,23 +395,57 @@ def update_user_state(
 
     stripped = (user_text or "").strip()
     lower = stripped.lower()
-    words = set(lower.split())
+    normalized_lower = ELONGATED_RE.sub(r"\1", lower)
+    clean_words = set(
+        re.sub(r"[^\w\s]", " ", normalized_lower).split()
+    )
+    raw_words = set(re.sub(r"[^\w\s]", " ", lower).split())
+    words = clean_words.union(raw_words)
     tired = bool(words.intersection(set(getattr(config, "USER_STATE_TIRED_KEYWORDS", ()))))
     is_late_night = local_hour is not None and (local_hour >= 23 or local_hour < 5)
     is_work = detect_work_mode(user_text or "")
+    has_hard_work = bool(words.intersection(HARD_WORK_KEYWORDS))
+    has_casual_signal = (
+        appraisal.texting_style_detected == "expressive_affectionate"
+        or appraisal.goal_conduciveness >= 0.25
+        or _count_cue_hits(normalized_lower, words, CASUAL_CHAT_CUES) > 0
+        or any(em in stripped for em in AFFECTION_EMOJIS)
+        or any(lc in lower for lc in LAUGH_CUES)
+    )
+    # Jika percakapan sudah beralih ke obrolan santai/afektif tanpa kata
+    # kunci teknis/kerja keras, jangan biarkan focus_mode nyangkut di "work".
+    if is_work and not has_hard_work and has_casual_signal:
+        is_work = False
 
     smooth = float(getattr(config, "USER_STATE_SMOOTHING", 0.20))
 
     # Target relatif terhadap estimasi sebelumnya (bukan absolut) agar
     # estimasi bergerak bertahap tiap giliran dan ambang tone (mis. stres
     # 0.60) bisa tercapai setelah beberapa giliran yang konsisten.
-    target_energy = prev.energy
+    # v0.7.3: jeda antar-interaksi memulihkan estimasi energi user menuju
+    # baseline sehat secara eksponensial (istirahat sebanding durasi jeda),
+    # dan obrolan santai di luar jam larut memberi tarikan baseline ringan.
+    # Tanpa ini estimasi hanya turun dan bocor permanen mendekati nol.
+    import math as _math
+
+    baseline_energy = float(getattr(config, "USER_STATE_ENERGY_BASELINE", 0.78))
+    recovered_energy = prev.energy
+    if elapsed_seconds and elapsed_seconds > 0:
+        tau_hours = max(
+            0.25, float(getattr(config, "USER_STATE_ENERGY_RECOVERY_TAU_HOURS", 3.0))
+        )
+        frac = 1.0 - _math.exp(-(elapsed_seconds / 3600.0) / tau_hours)
+        recovered_energy = prev.energy + frac * (baseline_energy - prev.energy)
+    target_energy = recovered_energy
     if tired:
         target_energy -= 0.15
     if is_late_night:
         target_energy -= 0.05
     if appraisal.goal_conduciveness > 0.30:
         target_energy += 0.05
+    if has_casual_signal and not is_late_night and not tired:
+        pull = float(getattr(config, "USER_STATE_ENERGY_CASUAL_PULL", 0.06))
+        target_energy += pull * (baseline_energy - target_energy)
     target_energy = max(0.0, min(1.0, target_energy))
 
     target_stress = prev.stress
@@ -411,7 +459,7 @@ def update_user_state(
 
     if is_work:
         focus_mode = "work"
-    elif is_late_night and (tired or len(stripped) <= 4):
+    elif is_late_night and (tired or (len(stripped) <= 4 and not has_casual_signal)):
         focus_mode = "rest"
     else:
         focus_mode = "chat"
@@ -462,11 +510,19 @@ def update_user_state(
         pattern_turns = prev_turns
 
     # Kelelahan tinggi ikut menurunkan estimasi energi & mode istirahat.
-    energy = prev.energy + smooth * (target_energy - prev.energy)
+    # v0.7.3: smoothing dihitung dari energi pasca-pemulihan jeda, lalu
+    # lantai adaptif menjaga estimasi tidak bocor permanen mendekati nol;
+    # lantai hanya dilonggarkan bila sinyal lelah eksplisit berulang dan
+    # fatigue memang tinggi.
+    energy = recovered_energy + smooth * (target_energy - recovered_energy)
     if fatigue >= float(getattr(config, "USER_STATE_FATIGUE_HIGH", 0.55)):
         energy = max(0.0, energy - 0.03)
-        if focus_mode == "chat":
+        if focus_mode == "chat" and not has_casual_signal:
             focus_mode = "rest"
+    floor = float(getattr(config, "USER_STATE_ENERGY_FLOOR", 0.15))
+    if tired and fatigue >= float(getattr(config, "USER_STATE_FATIGUE_HIGH", 0.55)):
+        floor = min(floor, 0.05)
+    energy = max(floor, min(1.0, energy))
 
     return UserState(
         energy=round(max(0.0, min(1.0, energy)), 4),

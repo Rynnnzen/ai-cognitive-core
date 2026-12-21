@@ -2,7 +2,7 @@
 
 A lightweight cognitive module that gives an AI companion a persistent
 memory, a simulated emotional heart, and a conscious per-turn cycle —
-packaged as an MCP server with five tools.
+packaged as an MCP server with eight tools and two read-only resources.
 
 ## Architecture
 
@@ -38,11 +38,25 @@ incrementally to Drive.
   expansion fields).
 - `cognitive_commit_turn` — commit the turn as an episode (deduplicated by
   `turn_id`).
-- `cognitive_get_status` — full core status (energy, neurochemistry, PAD,
-  relationship, Drive sync, worker blackboard).
+- `cognitive_get_status` — core status; `detail_level="compact"`
+  (default, token-light: version, energy, PAD, nuance, relationship,
+  circadian, drives, user_state, raw `tone_instruction`/`bubble_style`)
+  or `detail_level="full"` (complete diagnostics incl. neurochemistry,
+  primary affects, Drive sync, worker blackboard, v040–v072 blocks).
 - `cognitive_sleep_cycle` — overnight consolidation (dreams, reminders,
   Markdown backup).
 - `cognitive_configure_persona` — persona configuration (restricted use).
+- `cognitive_get_mood_history` — daily mood trend summary plus the most
+  recent `mood_history.jsonl` entries (`days`, `limit`).
+- `cognitive_sync_state` — inspect/trigger state sync:
+  `status | push | pull | snapshot | restore` (offline-safe).
+- `cognitive_consolidate_memory` — long-term episodic→semantic
+  consolidation without entering resting mode.
+
+Read-only MCP resources:
+
+- `cognitive://state/current` — current compact status as JSON.
+- `cognitive://mood/daily` — daily mood trend for the last 7 days as JSON.
 
 ## Dashboard (v0.6.1)
 
@@ -86,6 +100,25 @@ pip install .
 Requires Python >= 3.10. Optional extras: Google Drive sync needs the
 `google-api-python-client` family (included in dependencies); the
 dashboard needs `fastapi` and `uvicorn` (included in dependencies).
+
+## What's new in v0.7.3 — MCP Upgrade, Async Sync & State Stability
+
+- State stability: `user_state.energy` recovers with elapsed time
+  toward a healthy baseline with an adaptive floor (no permanent
+  drain), `novelty_need` unlocks from 1.0 at moderate novelty, and
+  explicit-appraisal commits refine the perceive step instead of
+  double-stepping counters, drives, trust, and mood-history rows.
+- Sync/cold-start: `mood_history.jsonl` syncs through Drive,
+  `COGNITIVE_STATE_DIR` is honoured everywhere, a fresh machine
+  pulls remote state before creating defaults, and heart + memory
+  caches reload after any pull/restore.
+- MCP: non-blocking commit push, `cognitive_get_status`
+  compact/full modes, three new tools (`cognitive_get_mood_history`,
+  `cognitive_sync_state`, `cognitive_consolidate_memory`), two
+  read-only resources, and a spec-valid fallback server
+  (generated input schemas, notification handling, `isError`,
+  resources). BaselineWarmth anti-dry-text and the Circadian Energy
+  Gate (`energy <= 0.30`) are preserved; dashboard UI unchanged.
 
 ## What's new in v0.7.2 — State Continuity & Pattern Detection
 
@@ -134,9 +167,9 @@ dashboard needs `fastapi` and `uvicorn` (included in dependencies).
 ## Tests
 
 ```bash
-HOME=/tmp/test_v072 PYTHONPATH=src python3 -m unittest discover -s tests -v
+HOME=/tmp/test_v073 PYTHONPATH=src python3 -m unittest discover -s tests -v
 ```
 
 ## Version
 
-Current version: **0.7.2** (see `CHANGELOG.md`).
+Current version: **0.7.3** (see `CHANGELOG.md`).

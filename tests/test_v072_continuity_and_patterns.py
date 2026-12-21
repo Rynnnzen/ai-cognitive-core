@@ -26,7 +26,7 @@ from ai_cognitive_core.schemas import HeartState, StimulusAppraisal, UserState  
 
 class TestV072AtomicCommit(unittest.TestCase):
     def test_version(self):
-        self.assertEqual(__version__, "0.7.2")
+        self.assertEqual(__version__, "0.7.3")
 
     def test_each_turn_commits_state_atomically(self):
         with tempfile.TemporaryDirectory() as tmp:
