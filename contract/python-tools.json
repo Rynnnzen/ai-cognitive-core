@@ -1,0 +1,518 @@
+{
+ "source": "ai_cognitive_core v0.8.0 (Rust, MCP stdio)",
+ "serverInfo": {
+  "name": "ai_cognitive_core",
+  "version": "1.30.0"
+ },
+ "protocolVersion": "2024-11-05",
+ "tools": [
+  {
+   "name": "cognitive_perceive_and_think",
+   "description": "Run phase 1 of the closed cognitive cycle (smart Drive pull, time-based energy recharge, texting micro-cue appraisal, conscious global-workspace broadcast, bubble chat style directive). Call this tool BEFORE composing a reply to the user, and follow `bubble_style`. The optional turn_id links perceive and commit; retrying perceive with the same turn_id does not drain energy twice. The result may include curiosity_prompt, proactive_intent, dream_idea, photo_reference (at most one each) and diagnostics.",
+   "inputSchema": {
+    "properties": {
+     "user_input": {
+      "title": "User Input",
+      "type": "string"
+     },
+     "turn_id": {
+      "default": "",
+      "title": "Turn Id",
+      "type": "string"
+     }
+    },
+    "required": [
+     "user_input"
+    ],
+    "title": "cognitive_perceive_and_thinkArguments",
+    "type": "object"
+   },
+   "outputSchema": {
+    "properties": {
+     "result": {
+      "title": "Result",
+      "type": "string"
+     }
+    },
+    "required": [
+     "result"
+    ],
+    "title": "cognitive_perceive_and_thinkOutput",
+    "type": "object"
+   }
+  },
+  {
+   "name": "cognitive_commit_turn",
+   "description": "Run phase 2 of the closed cognitive cycle (SEC/OCC appraisal correction without double energy drain, store the episode with its PAD somatic tag, synchronous backup to Google Drive). The same turn_id as perceive links the turn; a duplicate commit is rejected without rewriting. Other optional parameters drive extra features: propose_question {text, topic, priority, context_tags, expires_at}, create_reminder {text, due_at, trigger_condition, priority, repeat_policy}, photo_moment {caption, people, place, event_tags, source_ref, consent_status, timestamp} (explicit caption only; the module does not view images). Actions: curiosity_asked_id, dismiss_curiosity_id, dismiss_dream_id, reminder_id + reminder_action (complete|snooze|dismiss) + snooze_until, photo_moment_id + photo_moment_action (correct|delete) + photo_moment_correction.",
+   "inputSchema": {
+    "properties": {
+     "user_input": {
+      "title": "User Input",
+      "type": "string"
+     },
+     "agent_response": {
+      "title": "Agent Response",
+      "type": "string"
+     },
+     "inner_monologue": {
+      "default": "",
+      "title": "Inner Monologue",
+      "type": "string"
+     },
+     "novelty": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Novelty"
+     },
+     "goal_conduciveness": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Goal Conduciveness"
+     },
+     "coping_potential": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Coping Potential"
+     },
+     "norm_compatibility": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Norm Compatibility"
+     },
+     "turn_id": {
+      "default": "",
+      "title": "Turn Id",
+      "type": "string"
+     },
+     "propose_question": {
+      "anyOf": [
+       {
+        "additionalProperties": true,
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Propose Question"
+     },
+     "create_reminder": {
+      "anyOf": [
+       {
+        "additionalProperties": true,
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Create Reminder"
+     },
+     "photo_moment": {
+      "anyOf": [
+       {
+        "additionalProperties": true,
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Photo Moment"
+     },
+     "curiosity_asked_id": {
+      "default": "",
+      "title": "Curiosity Asked Id",
+      "type": "string"
+     },
+     "dismiss_curiosity_id": {
+      "default": "",
+      "title": "Dismiss Curiosity Id",
+      "type": "string"
+     },
+     "dismiss_dream_id": {
+      "default": "",
+      "title": "Dismiss Dream Id",
+      "type": "string"
+     },
+     "reminder_id": {
+      "default": "",
+      "title": "Reminder Id",
+      "type": "string"
+     },
+     "reminder_action": {
+      "default": "",
+      "title": "Reminder Action",
+      "type": "string"
+     },
+     "snooze_until": {
+      "default": "",
+      "title": "Snooze Until",
+      "type": "string"
+     },
+     "photo_moment_id": {
+      "default": "",
+      "title": "Photo Moment Id",
+      "type": "string"
+     },
+     "photo_moment_action": {
+      "default": "",
+      "title": "Photo Moment Action",
+      "type": "string"
+     },
+     "photo_moment_correction": {
+      "anyOf": [
+       {
+        "additionalProperties": true,
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Photo Moment Correction"
+     },
+     "learn_habit": {
+      "anyOf": [
+       {
+        "additionalProperties": true,
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Learn Habit"
+     },
+     "habit_feedback": {
+      "anyOf": [
+       {
+        "additionalProperties": true,
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Habit Feedback"
+     },
+     "worker_task": {
+      "anyOf": [
+       {
+        "additionalProperties": true,
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Worker Task"
+     },
+     "add_inside_joke": {
+      "anyOf": [
+       {
+        "additionalProperties": true,
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Add Inside Joke"
+     }
+    },
+    "required": [
+     "user_input",
+     "agent_response"
+    ],
+    "title": "cognitive_commit_turnArguments",
+    "type": "object"
+   },
+   "outputSchema": {
+    "properties": {
+     "result": {
+      "title": "Result",
+      "type": "string"
+     }
+    },
+    "required": [
+     "result"
+    ],
+    "title": "cognitive_commit_turnOutput",
+    "type": "object"
+   }
+  },
+  {
+   "name": "cognitive_sleep_cycle",
+   "description": "Run the time-based sleep and rest cycle: activates is_resting with an initial micro-nap (+0.08 energy), then energy keeps refilling with real elapsed sleep time (tau=40m toward 0.92); consolidates SQLite memory (SWR replay and Ebbinghaus pruning); incremental backup of workspace .md files to ai_cognitive_system/workspace_md.",
+   "inputSchema": {
+    "properties": {
+     "workspace_dir": {
+      "default": "",
+      "title": "Workspace Dir",
+      "type": "string"
+     }
+    },
+    "title": "cognitive_sleep_cycleArguments",
+    "type": "object"
+   },
+   "outputSchema": {
+    "properties": {
+     "result": {
+      "title": "Result",
+      "type": "string"
+     }
+    },
+    "required": [
+     "result"
+    ],
+    "title": "cognitive_sleep_cycleOutput",
+    "type": "object"
+   }
+  },
+  {
+   "name": "cognitive_get_status",
+   "description": "Show core cognitive status. detail_level=\"compact\" (default, token-saving) returns the essential summary; detail_level=\"full\" returns the complete HeartState snapshot plus the v040/v050/v060/v072 blocks. Both include the active tone_instruction and bubble_style. Any other value is treated as \"compact\".",
+   "inputSchema": {
+    "properties": {
+     "detail_level": {
+      "default": "compact",
+      "title": "Detail Level",
+      "type": "string"
+     }
+    },
+    "title": "cognitive_get_statusArguments",
+    "type": "object"
+   },
+   "outputSchema": {
+    "properties": {
+     "result": {
+      "title": "Result",
+      "type": "string"
+     }
+    },
+    "required": [
+     "result"
+    ],
+    "title": "cognitive_get_statusOutput",
+    "type": "object"
+   }
+  },
+  {
+   "name": "cognitive_get_mood_history",
+   "description": "Daily mood trend summary plus the most recent mood_history entries.",
+   "inputSchema": {
+    "properties": {
+     "days": {
+      "default": 7,
+      "title": "Days",
+      "type": "integer"
+     },
+     "limit": {
+      "default": 20,
+      "title": "Limit",
+      "type": "integer"
+     }
+    },
+    "title": "cognitive_get_mood_historyArguments",
+    "type": "object"
+   },
+   "outputSchema": {
+    "properties": {
+     "result": {
+      "title": "Result",
+      "type": "string"
+     }
+    },
+    "required": [
+     "result"
+    ],
+    "title": "cognitive_get_mood_historyOutput",
+    "type": "object"
+   }
+  },
+  {
+   "name": "cognitive_sync_state",
+   "description": "Inspect or trigger state synchronization. action: \"status\" | \"push\" | \"pull\" | \"snapshot\" | \"restore\". Safe when offline or when Drive is not configured: returns a structured status and does not throw.",
+   "inputSchema": {
+    "properties": {
+     "action": {
+      "default": "status",
+      "title": "Action",
+      "type": "string"
+     }
+    },
+    "title": "cognitive_sync_stateArguments",
+    "type": "object"
+   },
+   "outputSchema": {
+    "properties": {
+     "result": {
+      "title": "Result",
+      "type": "string"
+     }
+    },
+    "required": [
+     "result"
+    ],
+    "title": "cognitive_sync_stateOutput",
+    "type": "object"
+   }
+  },
+  {
+   "name": "cognitive_consolidate_memory",
+   "description": "Consolidate long-term memory without rest mode. Runs the same episodic-to-semantic consolidation as the sleep cycle, but does NOT activate is_resting and does not change energy.",
+   "inputSchema": {
+    "properties": {},
+    "title": "cognitive_consolidate_memoryArguments",
+    "type": "object"
+   },
+   "outputSchema": {
+    "properties": {
+     "result": {
+      "title": "Result",
+      "type": "string"
+     }
+    },
+    "required": [
+     "result"
+    ],
+    "title": "cognitive_consolidate_memoryOutput",
+    "type": "object"
+   }
+  },
+  {
+   "name": "cognitive_configure_persona",
+   "description": "Adjust the baseline persona blueprint (attachment style, PAD baseline, and inertia pi_1). All parameters default to None = keep the existing value; only explicitly provided fields are changed, so a call with no arguments does not overwrite calibration.",
+   "inputSchema": {
+    "properties": {
+     "attachment_style": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Attachment Style"
+     },
+     "baseline_p": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Baseline P"
+     },
+     "baseline_a": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Baseline A"
+     },
+     "baseline_d": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Baseline D"
+     },
+     "inertia_pi1": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Inertia Pi1"
+     }
+    },
+    "title": "cognitive_configure_personaArguments",
+    "type": "object"
+   },
+   "outputSchema": {
+    "properties": {
+     "result": {
+      "title": "Result",
+      "type": "string"
+     }
+    },
+    "required": [
+     "result"
+    ],
+    "title": "cognitive_configure_personaOutput",
+    "type": "object"
+   }
+  }
+ ],
+ "resources": [
+  {
+   "name": "cognitive_state_current_resource",
+   "uri": "cognitive://state/current",
+   "description": "Current compact cognitive status as JSON (read-only).",
+   "mimeType": "text/plain"
+  },
+  {
+   "name": "cognitive_mood_daily_resource",
+   "uri": "cognitive://mood/daily",
+   "description": "Daily mood trend summary for the last 7 days as JSON (read-only).",
+   "mimeType": "text/plain"
+  }
+ ]
+}

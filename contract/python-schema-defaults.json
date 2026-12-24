@@ -1,0 +1,78 @@
+{
+  "NeuroState": {
+    "energy": 0.85,
+    "cortisol": 0.2,
+    "oxytocin": 0.5,
+    "dopamine": 0.5,
+    "serotonin": 0.6,
+    "noradrenaline": 0.3
+  },
+  "PrimaryAffectState": {
+    "SEEKING": 0.5,
+    "CARE": 0.4,
+    "PLAY": 0.3,
+    "LUST": 0.1,
+    "FEAR": 0.1,
+    "RAGE": 0.05,
+    "PANIC_GRIEF": 0.1
+  },
+  "PADVector": {
+    "P": 0.2,
+    "A": 0.1,
+    "D": 0.15
+  },
+  "CoreNeedsState": {
+    "safety": 0.75,
+    "autonomy": 0.75,
+    "expression": 0.7,
+    "playfulness": 0.65,
+    "boundaries": 0.8,
+    "coherence": 0.8,
+    "fairness": 0.75
+  },
+  "ConscienceState": {
+    "guilt": 0.0,
+    "shame": 0.0
+  },
+  "UserState": {
+    "energy": 0.7,
+    "stress": 0.2,
+    "focus_mode": "chat",
+    "mood_trend": "steady",
+    "fatigue": 0.0,
+    "sadness": 0.0,
+    "message_length_baseline": 0.0,
+    "pattern_turns": 0
+  },
+  "PsychologicalDrives": {
+    "social_need": 0.3,
+    "novelty_need": 0.3,
+    "competence_need": 0.3
+  },
+  "StimulusAppraisal": {
+    "novelty": 0.0,
+    "goal_conduciveness": 0.0,
+    "coping_potential": 0.5,
+    "norm_compatibility": 0.0,
+    "causal_agency": "user",
+    "threatened_needs": [],
+    "fulfilled_needs": [],
+    "user_defense_detected": null,
+    "texting_style_detected": "normal"
+  },
+  "_pad_clamp_case": {
+    "P": 1.0,
+    "A": -0.1235,
+    "D": 0.5
+  },
+  "_octants": {
+    "0.1,0.1,0.1": "Exuberant",
+    "0.1,0.1,-0.1": "Dependent",
+    "0.1,-0.1,0.1": "Relaxed",
+    "0.1,-0.1,-0.1": "Docile",
+    "-0.1,0.1,0.1": "Hostile",
+    "-0.1,0.1,-0.1": "Anxious",
+    "-0.1,-0.1,0.1": "Disdainful",
+    "-0.1,-0.1,-0.1": "Bored/Depressed"
+  }
+}

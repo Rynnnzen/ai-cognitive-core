@@ -1,4 +1,53 @@
-# Changelog — ai_cognitive_core
+# Changelog
+
+All notable changes to this project are documented in this file.
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/).
+
+## [0.8.0] - 2026-12-24
+
+### Changed
+
+- Full rewrite from Python to Rust. The MCP contract (8 tools, 2 resources),
+  SQLite schema (v4), and state file formats are unchanged; existing state
+  directories work without migration, and rollback to v0.7.3 is switching
+  the MCP client back to the Python entry point.
+- Google Drive sync is now implemented natively in Rust (OAuth
+  authorized-user with refresh/write-back, service-account JWT, multipart
+  upload, checksum-staged pull). No Python helper is involved.
+- Retrieval tie-breaking now matches the reference implementation exactly
+  (float32 personalized PageRank with stable sort).
+
+### Added
+
+- Vagal/allostatic layer (layer 18), enabled by default: a one-cycle-lagged
+  regulation signal exposed as `vagal` / `prev_vagal` in emotional
+  directives, diagnostics, and status output.
+- Deterministic episode/dream identifiers (MD5-based) instead of random
+  UUIDs, so identical inputs produce identical state.
+- Structured offline behavior for all sync actions: without valid Drive
+  credentials, sync returns a result object instead of throwing, and never
+  fabricates a successful sync timestamp.
+
+### Removed
+
+- Web dashboard is out of scope for this release and is not included.
+- Interactive OAuth login helper is not included; supply an existing token
+  file or service-account credentials.
+
+### Verification
+
+- 35 tests pass; `cargo fmt --check` and
+  `cargo clippy --workspace --all-targets -- -D warnings` clean.
+- Shadow test vs. v0.7.3 on copied state (200 turns + 20 edge cases):
+  parity diff 0, max numeric delta 0.0, identical final database across
+  all 13 tables; new vagal fields bucketed separately as intentional.
+- Rollback drill to v0.7.3 verified (archive restore + status call in
+  under 3 seconds).
+- Independent QA: 9/9 rubric points pass.
+- Public copy note: personal affection-cue terms were neutralized for
+  publication after the shadow run; the full test suite was re-run on
+  this public copy (35 passed, fmt/clippy clean).
 
 ## [0.7.3] - 2026-12-22
 

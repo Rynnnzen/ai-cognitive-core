@@ -1,0 +1,12 @@
+[package]
+name = "cognitive-shadow"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "cognitive-shadow"
+path = "src/main.rs"
+
+[dependencies]
+cognitive-core = { path = "../cognitive-core" }
+serde_json.workspace = true

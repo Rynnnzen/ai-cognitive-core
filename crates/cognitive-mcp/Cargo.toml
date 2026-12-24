@@ -1,0 +1,15 @@
+[package]
+name = "cognitive-mcp"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "ai-cognitive-mcp-rs"
+path = "src/main.rs"
+
+[dependencies]
+cognitive-core = { path = "../cognitive-core" }
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

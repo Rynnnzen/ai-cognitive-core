@@ -1,33 +1,35 @@
-# File pribadi / state — JANGAN PERNAH di-commit ke repo ini
-token.json
-client_secret.json
-service_account.json
+# Rust build artifacts
+/target/
+**/target/
+
+# Local cognitive state (never commit)
+.ai_cognitive_state/
+cognitive_memory.db
+cognitive_memory.db-*
 heart_state.json
 mood_history.jsonl
-backups/
-cognitive_memory.db
 sync_meta.json
 md_backup_hashes.json
-assets/media-generation-*.json
-*.db
-*.sqlite3
-*.db-wal
-*.db-shm
-.ai_cognitive_state/
-credentials*.json
-.env
+snapshot-*/
+backups/
 
-# Artefak build Python
+# Credentials (never commit)
+token.json
+client_secret.json
+reauth_state.json
+.env
+.env.*
+*.pem
+*.key
+service-account*.json
+
+# Python helpers
 __pycache__/
-*.py[cod]
-*.egg-info/
-.pytest_cache/
-build/
-dist/
-*.egg
-*.bak*
+*.pyc
 .venv/
 venv/
 
-# Arsip zip (distribusi lewat Drive, bukan repo)
-*.zip
+# OS / editor
+.DS_Store
+.idea/
+.vscode/
