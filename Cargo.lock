@@ -78,7 +78,7 @@ checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 
 [[package]]
 name = "cognitive-core"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "base64",
  "rsa",
@@ -93,7 +93,7 @@ dependencies = [
 
 [[package]]
 name = "cognitive-mcp"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "cognitive-core",
  "serde_json",
@@ -102,7 +102,7 @@ dependencies = [
 
 [[package]]
 name = "cognitive-shadow"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "cognitive-core",
  "serde_json",

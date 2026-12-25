@@ -175,7 +175,7 @@ fn service_all_eight_tools_offline() {
 }
 
 #[test]
-fn async_push_thread_mock_and_reload_after_restore() {
+fn commit_push_is_synchronous_and_reload_after_restore() {
     let tmp = tempfile::tempdir().unwrap();
     let state = tmp.path().join("state");
     let remote = tmp.path().join("remote");
@@ -198,9 +198,15 @@ fn async_push_thread_mock_and_reload_after_restore() {
         )
         .unwrap();
     assert_eq!(c["status"], "committed");
-    assert_eq!(c["gdrive_synced"], true, "async started");
-    let done = svc.wait_pushes(10000);
-    assert_eq!(done, vec![true], "async push worker completed");
+    assert_eq!(c["gdrive_synced"], true, "sync push landed");
+    assert_eq!(svc.pending_pushes, 0, "no background push pending");
+    // Regression v0.8.1: local sync_meta must already be updated when
+    // commit returns (one-shot MCP process exits right after).
+    let meta: Value = serde_json::from_slice(
+        &std::fs::read(state.join("sync_meta.json")).expect("local sync_meta written"),
+    )
+    .unwrap();
+    assert!(meta["last_sync_utc"].as_str().is_some(), "{meta}");
     // remote has live_state files
     let live = remote.join("ai_cognitive_system/live_state");
     assert!(live.join("heart_state.json").exists(), "{:?}", live);
@@ -222,4 +228,41 @@ fn async_push_thread_mock_and_reload_after_restore() {
         "reload after restore"
     );
     let _ = Value::Null;
+}
+
+#[test]
+fn elapsed_ignores_stale_sync_meta() {
+    // Regression v0.8.1: stale last_sync must not inflate elapsed.
+    let tmp = tempfile::tempdir().unwrap();
+    let state = tmp.path().join("state");
+    std::fs::create_dir_all(&state).unwrap();
+    std::fs::write(
+        state.join("sync_meta.json"),
+        r#"{"last_sync_utc":"2020-01-01T00:00:00+00:00","active_device":"fixture"}"#,
+    )
+    .unwrap();
+    let mut svc = offline_service(&state);
+    svc.call_tool(
+        "cognitive_perceive_and_think",
+        &json!({"user_input":"halo","turn_id":"e1"}),
+    )
+    .unwrap();
+    svc.call_tool(
+        "cognitive_commit_turn",
+        &json!({"user_input":"halo","agent_response":"hai","turn_id":"e1"}),
+    )
+    .unwrap();
+    let r = svc
+        .call_tool(
+            "cognitive_perceive_and_think",
+            &json!({"user_input":"lagi","turn_id":"e2"}),
+        )
+        .unwrap();
+    let elapsed = r["sync_info"]["elapsed_seconds_since_last_turn"]
+        .as_f64()
+        .unwrap();
+    assert!(
+        elapsed < 3600.0,
+        "elapsed inflated by stale sync: {elapsed}"
+    );
 }

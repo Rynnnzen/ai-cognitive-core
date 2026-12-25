@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/cognitive-core", "crates/cognitive-mcp", "crates/cognitive-shadow"]
 
 [workspace.package]
-version = "0.8.0"
+version = "0.8.1"
 edition = "2021"
 
 [workspace.dependencies]

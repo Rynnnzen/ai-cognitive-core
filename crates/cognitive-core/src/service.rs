@@ -1,7 +1,9 @@
 //! G5 service layer: the 8 MCP tools wired over bridge + cycle (Python
-//! mcp_server.py order of operations). Async commit push runs on a worker
-//! thread owning its own bridge (snapshot of state files at spawn time via
-//! paths); critical-energy push stays synchronous. Reload after pull/restore.
+//! mcp_server.py order of operations). Commit push is synchronous: the MCP
+//! server is invoked one-shot per tool call, so a background push thread
+//! would be killed at process exit before finishing (v0.8.0 bug: commit
+//! reported gdrive_synced=true while no push ever landed). Reload after
+//! pull/restore.
 use crate::config::*;
 use crate::conscious::CognitiveCycle;
 use crate::drive::DriveSyncBridge;
@@ -16,21 +18,11 @@ use crate::schemas::StimulusAppraisal;
 use crate::state_backup;
 use crate::sync;
 use serde_json::{json, Map, Value};
-use std::path::PathBuf;
-use std::sync::mpsc::{channel, Receiver, Sender};
 
 pub struct CognitiveService {
     pub bridge: DriveSyncBridge,
     pub cycle: CognitiveCycle,
-    push_tx: Option<Sender<PushJob>>,
-    push_rx: Option<Receiver<bool>>,
     pub pending_pushes: usize,
-}
-struct PushJob {
-    local_dir: PathBuf,
-    device_id: String,
-    include_db: bool,
-    api_root: Option<PathBuf>,
 }
 
 impl CognitiveService {
@@ -66,8 +58,6 @@ impl CognitiveService {
         Self {
             bridge,
             cycle,
-            push_tx: None,
-            push_rx: None,
             pending_pushes: 0,
         }
     }
@@ -76,91 +66,24 @@ impl CognitiveService {
         self.cycle.reload_from_disk();
     }
 
-    fn spawn_push_worker(&mut self) {
-        if self.push_tx.is_some() {
-            return;
-        }
-        let (tx, job_rx) = channel::<PushJob>();
-        let (done_tx, done_rx) = channel::<bool>();
-        std::thread::spawn(move || {
-            while let Ok(job) = job_rx.recv() {
-                // Worker owns its own bridge; for mock folder api it rebuilds
-                // FolderDriveApi on the same root, else env bridge on same dir.
-                let mut b = match &job.api_root {
-                    Some(root) => DriveSyncBridge::with_api(
-                        job.local_dir.clone(),
-                        job.device_id.clone(),
-                        Some(Box::new(crate::drive::FolderDriveApi {
-                            root: root.clone(),
-                        })),
-                    ),
-                    None => {
-                        let paths = StatePaths::with_dir(job.local_dir.clone());
-                        DriveSyncBridge::with_transport(
-                            paths,
-                            crate::drive::UreqTransport::default(),
-                        )
-                    }
-                };
-                let ok = b.push_state(job.include_db, false);
-                let _ = done_tx.send(ok);
-            }
-        });
-        self.push_tx = Some(tx);
-        self.push_rx = Some(done_rx);
-    }
-    /// Async push: returns true = started (Python daemon-thread semantics).
-    /// Offline bridge: still records attempt synchronously, returns false.
-    fn push_async(&mut self, include_db: bool) -> bool {
-        if !self.bridge.connected() {
-            return self.bridge.push_state(include_db, false);
-        }
-        self.spawn_push_worker();
-        let job = PushJob {
-            local_dir: self.bridge.local_dir.clone(),
-            device_id: self.bridge.device_id.clone(),
-            include_db,
-            api_root: self.bridge.folder_api_root(),
-        };
-        match self.push_tx.as_ref().unwrap().send(job) {
-            Ok(()) => {
-                self.pending_pushes += 1;
-                true
-            }
-            Err(_) => false,
-        }
-    }
-    /// Drain finished async pushes (tests / shutdown). Returns results seen.
+    /// No background pushes exist anymore (commit push is synchronous);
+    /// kept for API compatibility with shutdown/test callers.
     pub fn poll_pushes(&mut self) -> Vec<bool> {
-        let mut out = vec![];
-        if let Some(rx) = &self.push_rx {
-            while let Ok(v) = rx.try_recv() {
-                out.push(v);
-            }
-        }
-        self.pending_pushes = self.pending_pushes.saturating_sub(out.len());
-        out
+        vec![]
     }
-    pub fn wait_pushes(&mut self, timeout_ms: u64) -> Vec<bool> {
-        let mut out = vec![];
-        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(timeout_ms);
-        while self.pending_pushes > 0 && std::time::Instant::now() < deadline {
-            out.extend(self.poll_pushes());
-            if self.pending_pushes > 0 {
-                std::thread::sleep(std::time::Duration::from_millis(10));
-            }
-        }
-        out.extend(self.poll_pushes());
-        out
+    pub fn wait_pushes(&mut self, _timeout_ms: u64) -> Vec<bool> {
+        vec![]
     }
 
     pub fn perceive(&mut self, user_input: &str, turn_id: &str) -> Value {
-        let local_elapsed = self.cycle.heart.compute_local_elapsed_seconds();
-        let (restored, drive_delta) = self.bridge.pull_if_newer(false);
+        let (restored, _drive_delta) = self.bridge.pull_if_newer(false);
         if restored {
             self.reload();
         }
-        let delta = local_elapsed.max(drive_delta);
+        // Elapsed since last turn comes from heart last_updated only.
+        // v0.8.0 took max(local, now-last_sync), so a stale sync_meta
+        // inflated elapsed to hours even during active chat.
+        let delta = self.cycle.heart.compute_local_elapsed_seconds();
         let mut recharged = 0.0;
         if delta > 0.0 {
             recharged = self.cycle.heart.apply_elapsed_time(delta);
@@ -242,11 +165,9 @@ impl CognitiveService {
         }
         let critical = self.cycle.heart.state.neuro.energy <= DRIVE_CRITICAL_ENERGY_THRESHOLD;
         let push_db = DRIVE_PUSH_DB_ON_COMMIT || critical;
-        let synced = if critical {
-            self.bridge.push_state(push_db, false)
-        } else {
-            self.push_async(push_db)
-        };
+        let _ = critical;
+        // Synchronous push; gdrive_synced reports the real outcome.
+        let synced = self.bridge.push_state(push_db, false);
         if let Some(o) = result.as_object_mut() {
             o.insert("gdrive_synced".into(), json!(synced));
             o.insert("gdrive_db_included".into(), json!(push_db));

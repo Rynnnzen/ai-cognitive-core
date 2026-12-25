@@ -10,7 +10,7 @@ use crate::schemas::{AttachmentStyle, PADVector};
 use crate::state_backup;
 use serde_json::{json, Value};
 
-pub const CORE_VERSION: &str = "0.8.0";
+pub const CORE_VERSION: &str = "0.8.1";
 
 pub fn circadian_block(local_hour: i64, energy: f64) -> Value {
     let phase = circadian_phase(local_hour);
